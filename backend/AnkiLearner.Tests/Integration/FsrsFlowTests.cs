@@ -292,6 +292,46 @@ public class FsrsFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal("frisk", next.Card!.Prompt);
     }
 
+    [Fact]
+    public async Task DueCards_ReviewedTodayInTheOtherDirection_ComeLast()
+    {
+        var (client, _) = await NewUserAsync();
+        var now = DateTime.UtcNow;
+        var sibling = await CreateWordAsync(client, "frisk", "fresh");
+        var other = await CreateWordAsync(client, "glemt", "forgotten");
+        // Both due in KnownToTarget; "frisk" has the higher recall but was reviewed today the other way.
+        await SeedMemoryStateAsync(sibling.Id, stability: 30, now.AddDays(-31), due: now.AddDays(-1),
+            exercise: ExerciseType.KnownToTarget);
+        await SeedMemoryStateAsync(sibling.Id, stability: 30, now, exercise: ExerciseType.TargetToKnown);
+        await SeedMemoryStateAsync(other.Id, stability: 5, now.AddDays(-60), due: now.AddDays(-55),
+            exercise: ExerciseType.KnownToTarget);
+
+        var next = await (await client.GetAsync("/api/study/next?exercise=KnownToTarget")).ReadAsAsync<NextDto>();
+        Assert.Equal("glemt", next.Card!.Word.Term);
+
+        // Once it is the only card left, it is served anyway.
+        var afterGrade = await (await client.PostAsJsonAsync("/api/study/grade",
+            new { wordId = other.Id, exercise = "KnownToTarget", grade = "Good" })).ReadAsAsync<NextDto>();
+        Assert.Equal("frisk", afterGrade.Card!.Word.Term);
+    }
+
+    [Fact]
+    public async Task AnAgainRepeat_IsNotHeldBack_ByTheOtherDirection()
+    {
+        var (client, _) = await NewUserAsync();
+        var failed = await CreateWordAsync(client, "svær", "hard");
+        var now = DateTime.UtcNow;
+        // Reviewed today the other way, and its 10-minute Again repeat is due.
+        await SeedMemoryStateAsync(failed.Id, stability: 30, now, exercise: ExerciseType.TargetToKnown);
+        await SeedMemoryStateAsync(failed.Id, stability: 0.5, now.AddMinutes(-15), due: now.AddMinutes(-5),
+            intervalDays: 0, exercise: ExerciseType.KnownToTarget);
+        await CreateWordAsync(client, "ny", "new");
+
+        var next = await (await client.GetAsync("/api/study/next?exercise=KnownToTarget")).ReadAsAsync<NextDto>();
+
+        Assert.Equal("svær", next.Card!.Word.Term);
+    }
+
     // --- helpers ---
 
     private async Task<(HttpClient Client, Guid UserId)> NewUserAsync()
@@ -324,13 +364,14 @@ public class FsrsFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     private async Task SeedMemoryStateAsync(
-        Guid wordId, double stability, DateTime lastReviewed, DateTime? due = null, int? intervalDays = null)
+        Guid wordId, double stability, DateTime lastReviewed, DateTime? due = null, int? intervalDays = null,
+        ExerciseType exercise = ExerciseType.TargetToKnown)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         db.SrsStates.Add(new SrsState
         {
-            WordId = wordId, Exercise = ExerciseType.TargetToKnown, Stability = stability, Difficulty = 5,
+            WordId = wordId, Exercise = exercise, Stability = stability, Difficulty = 5,
             LastReviewed = lastReviewed, IntervalDays = intervalDays ?? Math.Max(1, (int)stability),
             Due = due ?? lastReviewed.AddDays(stability),
             CreatedAt = lastReviewed.AddDays(-30),

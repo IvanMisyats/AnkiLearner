@@ -187,6 +187,10 @@ and an example, and offers words the old card mixed in as separate cards. A **Ne
 filter drives a Save & next queue, and the study card has an Improve button. A speaker button uses
 the browser's speech synthesis. Design record: `docs/decisions/word-improve.md` (ADR-0015).
 
+**Sibling rule** (2026-11-29, merged; not yet deployed): a word already reviewed today in the other direction goes to the
+back of the new and review queues (deprioritised, not hidden; in-session repeats exempt), so the
+two directions don't serve the same words back to back. Spec §5.6, ADR-0016.
+
 ## How to run
 
 ```bash

@@ -128,9 +128,10 @@ public class StudyController(
         return new StudyScope(settings, allWords, words);
     }
 
-    // --- selection logic (spec FR-R4/FR-R9): due in-session repeats, then new words (newest first,
-    // within a daily limit), then due reviews (highest recall first), then learn-ahead. With no
-    // daily limit, new words come after the due reviews instead. ---
+    // --- selection logic (spec FR-R4/FR-R9, §5.6): due in-session repeats, then new words (newest
+    // first, within a daily limit), then due reviews (highest recall first), then learn-ahead. With
+    // no daily limit, new words come after the due reviews instead. New words and reviews are
+    // picked first among words not reviewed today in another direction (sibling rule). ---
 
     private async Task<StudyNextResponse> BuildNextAsync(
         StudyScope scope, ExerciseType exercise, CancellationToken ct)
@@ -144,25 +145,32 @@ public class StudyController(
         var limited = scope.Settings.DailyNewLimit > 0;
 
         // An in-session repeat (Again, a new card's learning step, a Study again) is time-sensitive:
-        // it comes first.
+        // it comes first, sibling rule or not.
         var wordId = due.Where(s => s.IntervalDays == 0)
             .OrderBy(s => s.Due).Select(s => (Guid?)s.WordId).FirstOrDefault();
-        var isNew = false;
 
-        // New words before the backlog, so a word added today (e.g. from Translate) is studied
-        // today. Only with a daily limit: unlimited new words would starve every review.
-        if (wordId is null && limited && allowance > 0)
+        // Sibling rule: a word already reviewed today in another direction goes to the back of the
+        // queue, so the directions don't serve the same words one session after the other. Seeing
+        // the answer in one direction would give away the other.
+        var siblingsReviewedToday = await SiblingsReviewedTodayAsync(scope.Words, exercise, now, ct);
+        wordId ??= await PickAsync(
+            scope.Words.Where(w => !siblingsReviewedToday.Contains(w.Id)),
+            due.Where(s => !siblingsReviewedToday.Contains(s.WordId)).ToList());
+        // Only those are left: serve them anyway, so the session can be finished.
+        if (wordId is null && siblingsReviewedToday.Count > 0)
+            wordId = await PickAsync(
+                scope.Words.Where(w => siblingsReviewedToday.Contains(w.Id)),
+                due.Where(s => siblingsReviewedToday.Contains(s.WordId)).ToList());
+
+        async Task<Guid?> PickAsync(IQueryable<Word> words, List<DueCard> dueCards)
         {
-            wordId = await NewestNewWordAsync(scope.Words, exercise, ct);
-            isNew = wordId is not null;
-        }
-
-        wordId ??= HighestRecall(due, now, p);
-
-        if (wordId is null && !limited)
-        {
-            wordId = await NewestNewWordAsync(scope.Words, exercise, ct);
-            isNew = wordId is not null;
+            // New words before the backlog, so a word added today (e.g. from Translate) is studied
+            // today. Only with a daily limit: unlimited new words would starve every review.
+            if (limited && allowance > 0 && await NewestNewWordAsync(words, exercise, ct) is { } newWord)
+                return newWord;
+            if (HighestRecall(dueCards, now, p) is { } review)
+                return review;
+            return limited ? null : await NewestNewWordAsync(words, exercise, ct);
         }
 
         wordId ??= await LearnAheadStates(scope.Words, exercise, now)
@@ -185,7 +193,7 @@ public class StudyController(
         var card = state is null ? null : await fsrsInitializer.CurrentMemoryAsync(state, p, ct);
         // No memory = FSRS treats the first grade as a new card's (also a never-studied direction
         // that "Study again" made due).
-        isNew = card is null;
+        var isNew = card is null;
 
         return new StudyNextResponse(BuildCard(word, exercise, scope.Settings, card, isNew, now), remaining);
     }
@@ -215,6 +223,19 @@ public class StudyController(
             .ThenBy(s => s.WordId)
             .Select(s => (Guid?)s.WordId)
             .FirstOrDefault();
+
+    /// <summary>Words in scope already reviewed today (UTC day) in a direction other than
+    /// <paramref name="exercise"/>. A few hundred ids at most: one day's reviews.</summary>
+    private Task<List<Guid>> SiblingsReviewedTodayAsync(
+        IQueryable<Word> words, ExerciseType exercise, DateTime now, CancellationToken ct)
+    {
+        var todayUtc = now.Date;
+        return db.SrsStates
+            .Where(s => s.Exercise != exercise && s.LastReviewed >= todayUtc && words.Any(w => w.Id == s.WordId))
+            .Select(s => s.WordId)
+            .Distinct()
+            .ToListAsync(ct);
+    }
 
     private IQueryable<SrsState> DueStates(IQueryable<Word> words, ExerciseType exercise, DateTime now) =>
         db.SrsStates.Where(s => s.Exercise == exercise && s.Due <= now && words.Any(w => w.Id == s.WordId));

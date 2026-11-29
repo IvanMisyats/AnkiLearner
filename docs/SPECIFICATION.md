@@ -267,9 +267,12 @@ The add-word form is always usable manually; AI lookup pre-fills it.
   four grade buttons **Again / Hard / Good / Easy**, each annotated with the resulting interval.
 - **FR-R4** Grading applies **FSRS** (§5) to that `(word, exercise)` SRS state and advances to the
   next card. Card selection (§5.6): due **in-session repeats** (Again, learning step) first; then **new** words, **newest
-  first**, while a daily new limit allows, so a word met today comes up today even with a backlog;
+  first**, while a daily new limit allows, so a word met today comes up today even with a backlog
+  (in the first direction studied: see the sibling rule below);
   then due reviews, **highest predicted recall first**; with no daily limit, new words only after
-  the due reviews; then learn-ahead (FR-R9); then nothing-due state.
+  the due reviews; then learn-ahead (FR-R9); then nothing-due state. **Sibling rule:** a word
+  already reviewed today in the other direction goes to the back of the new and review queues, so
+  the two directions don't serve the same words one session after the other.
 - **FR-R5** **Correct my knowledge**: from the revealed answer the user can open an inline editor to
   fix the word (translation/transcription/etc.) without leaving the session. **Improve** next to
   it opens the full edit form with Improve running (FR-W8), and Save or Cancel return to the
@@ -581,6 +584,17 @@ overdue card keeps its earlier due). A card never reviewed just becomes due now 
    by waiting. Cards without memory follow, oldest due first.
 4. With no daily limit (0): new words after the due reviews.
 5. Learn-ahead (FR-R9).
+
+**Sibling rule** (Anki's "bury related cards", softened): steps 2–4 run first on words *not*
+reviewed today (UTC day, `SrsState.LastReviewed`) in another direction, then once more on the rest,
+before learn-ahead. Seeing a word's answer one way gives away the other way, and a same-day sibling
+review would inflate the recall FSRS learns from.
+- Words held back are deprioritised, not hidden, so the counts stay true and a session can always be
+  finished. With a backlog they simply wait for another day.
+- A word added today is studied today in the first direction opened; the other direction gets it
+  on a later day, or at the end of today's session when nothing else is left.
+- In-session repeats (step 1, Study again included) and learn-ahead are exempt: they are
+  time-sensitive, and Study again makes both directions due on purpose.
 
 ---
 

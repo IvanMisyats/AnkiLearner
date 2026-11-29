@@ -316,3 +316,36 @@
   `Infrastructure/Lookup/ClaudeLookupProvider.cs`, `Core/WordImprover.cs`,
   `Api/Controllers/LookupController.cs`, `features/words/word-form.component.ts`,
   `core/speech.service.ts`.
+
+## ADR-0016 — Sibling rule: a word's directions don't share a session day
+- **Status:** Accepted (2026-11-29). Extends the card order of ADR-0013 (spec §5.6).
+- **Context:**
+  - Each direction ranked its cards with the same rules. New words came newest first in both, so
+    with a daily limit of 20 the Danish → English and English → Danish sessions introduced the same
+    20 words in the same order.
+  - Due reviews came highest recall first in both, and a word's two directions have similar memory.
+    On the imported Anki data, 4 of each direction's top 20 due cards were the same words (39 of the
+    top 100). A word added and studied on the site starts both directions the same day with the
+    same grades, so the two stay in step.
+  - Studying one direction right after the other gives the answer away. FSRS then learns from an
+    inflated recall.
+- **Decision:**
+  - New words and due reviews are picked first among words not reviewed today (UTC day,
+    `SrsState.LastReviewed`) in another direction. The others follow, before learn-ahead.
+  - Deprioritise, don't hide (Anki's "bury" hides siblings until tomorrow). The dashboard counts and
+    `remaining` need no change, and a session never ends with due cards left.
+  - The UTC day, as for the daily new limit and the reviewed-today counter.
+  - In-session repeats, Study again and learn-ahead are exempt: they are time-sensitive.
+- **Consequences:**
+  - With a backlog larger than a session, the held-back words never reach the front that day, so
+    the two directions don't overlap at all. Only when the queue runs dry do they come, at the end.
+  - A word added today is studied today in the first direction opened, and in the other one on a
+    later day. The two directions drift apart, so they stop falling due on the same day.
+  - Rejected: shuffling or jittering the order lowers the overlap only by chance, weakens
+    highest-recall-first and makes `next` change on a refresh. A per-direction tie-break acts only
+    on exact ties, which almost never happen.
+  - One extra query per `next` (the words reviewed today the other way: at most a day's reviews).
+  - A session that crosses 00:00 UTC (01:00–02:00 in Denmark) starts a new day, so a word reviewed
+    just before it can come up the other way just after. A rolling window would avoid that, at
+    the cost of a second notion of "today".
+- **Links:** spec FR-R4, §5.6; `Api/Controllers/StudyController.cs`.

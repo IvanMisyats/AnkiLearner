@@ -211,6 +211,29 @@ public class StudyFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task NewWords_StudiedTodayInTheOtherDirection_ComeLast()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var words = new List<WordDto>();
+        foreach (var (term, en) in new[] { ("en", "one"), ("to", "two"), ("tre", "three") })
+            words.Add(await CreateWordAsync(client, term, en));
+        // The newest word was studied Danish → English today.
+        await PostAsync<StudyNextResponse>(client, "/api/study/grade",
+            new { wordId = words[2].Id, exercise = "TargetToKnown", grade = "Good" });
+
+        var served = new List<string>();
+        var next = await GetAsync<StudyNextResponse>(client, "/api/study/next?exercise=KnownToTarget");
+        while (next.Card is { IsNew: true } card)
+        {
+            served.Add(card.Answer);
+            next = await PostAsync<StudyNextResponse>(client, "/api/study/grade",
+                new { wordId = card.Word.Id, exercise = "KnownToTarget", grade = "Good" });
+        }
+        // "tre" waits until nothing else is left, then is still served.
+        Assert.Equal(["to", "en", "tre"], served);
+    }
+
+    [Fact]
     public async Task Relearn_MakesAStudiedWordDueNow_InBothDirections()
     {
         var client = await factory.CreateAuthenticatedClientAsync();
