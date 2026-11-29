@@ -103,7 +103,11 @@ wants translations available in both. Previously used AnkiDroid; has ~945 words 
 - **FR-D1** List words with **pagination**, **text search** (matches target term and any
   translation), and **tag filter** (AND/OR across selected tags — v1: OR is sufficient).
   The list is implicitly scoped to the user **and** their current learning language (FR-S7);
-  default sort: newest first.
+  default sort: newest first, then by id (imported words share one creation time, and paging
+  must be stable). A **Needs improving** filter (`incomplete=true`, combinable with the others)
+  keeps the words with no transcription, no example, or a current known language without a
+  translation, which today is every word imported from Anki (FR-I2 brings only the primary
+  language). It feeds the Improve queue (FR-D9).
 - **FR-D2** View a single word with all fields and translations.
 - **FR-D3** Create a word manually (see §3.4).
 - **FR-D4** Edit any field of a word, including adding/removing translations and tags.
@@ -121,6 +125,23 @@ wants translations available in both. Previously used AnkiDroid; has ~945 words 
   rejoin the new-card queue, where newest-first ordering (FR-R4) would put an old word last.
   Not destructive, so no confirmation: a **Study again** button sits next to Reset progress on
   the word edit form, and on Translate cards for words already in the dictionary (§7).
+- **FR-D9** **Improve queue:** from the Needs improving filter the edit form walks the words one
+  by one.
+  - Improve (FR-W8) starts on its own for each word.
+  - **Save & next** saves the word and opens the next; **Skip** opens the next without saving;
+    **Done** returns to the filtered list.
+  - "Next" means the next word that needs improving in list order, wrapping round to the start
+    and never the current word. It is position-based, so saving and skipping both move on, and
+    a word that is still incomplete after Save simply comes round again.
+  - When no other word needs improving, the queue ends on the filtered list.
+- **FR-D10** **Pronunciation:**
+  - The transcription (IPA) shows in the list and on the revealed study card; Improve fills it.
+  - A speaker button reads the word aloud with the browser's own speech synthesis (no server
+    and no cost). It sits in the word list and on the study card: on the prompt for
+    target → known, and only after the reveal for known → target, so it never gives the answer
+    away.
+  - The button is hidden when the device has no voice for the learning language. Voice
+    languages match on their prefix, and Android's `da_DK` form counts as `da-DK`.
 
 ### 3.4 Add word (manual + AI lookup)
 
@@ -156,6 +177,34 @@ The add-word form is always usable manually; AI lookup pre-fills it.
   it ("enkel", a bare "en" are unchanged). Languages without a table match exactly. An exact match
   wins over an article variant, then the oldest word, then the lowest id (imported words share one
   creation time).
+- **FR-W8** **Improve with AI** (edit form; Look up stays on the add form). It rewrites an existing
+  word that is thin or messy, as words imported from Anki often are: no article, IPA or example,
+  IPA or an example inside the term, Ukrainian in the English field, mixed-up meanings.
+  - **Input:** the form's current content, unsaved edits included, sent as plain text. Block tags
+    become line breaks, inline tags vanish without a space, and each field is capped at 500
+    characters.
+  - **Output:** cards with the FR-W2 fields plus a usage note, at most 3.
+    - Card 0 is the word's own entry. Its term is the word's term in citation form: only the form
+      is fixed (article, infinitive marker, capitalization), stray content is dropped, and a
+      cut-short expression is completed (`have brug` → `at have brug for`). A different word is
+      never swapped in.
+    - A further card appears only when the old card mixes words with different citation forms
+      ("healthy; strait" → `sund` and `et sund`). Senses of one citation form stay in one card.
+    - A card that is already another saved word carries its id (FR-W7 matching; the word being
+      improved never counts). A first card without a usable term is a provider failure (502),
+      so a homograph never takes the word's place.
+  - **Review before save** (as FR-W4):
+    - Card 0 fills the form, HTML fields escaped. A field the AI leaves empty keeps what the
+      form had when Improve was pressed, and the example translations follow the example.
+    - The user's own notes are never replaced: the AI's note only fills empty notes.
+    - Each changed field shows its saved value as a "Was:" hint (visible text; also after a
+      manual edit). The form and Save are locked while Improve runs.
+    - The other cards appear under the form: **Add** saves one as a separate word with this
+      word's tags, a saved one offers **Study again**, and **Use for this word** swaps a card
+      into the form.
+    - The word keeps its id, progress and tags.
+  - **Limits and failures:** shares the per-user `lookup` rate limit (FR-T8). Not configured ⇒
+    503; provider failure ⇒ 502; a term that is empty as plain text ⇒ 400.
 
 ### 3.5 Anki `.apkg` import
 
@@ -222,7 +271,9 @@ The add-word form is always usable manually; AI lookup pre-fills it.
   then due reviews, **highest predicted recall first**; with no daily limit, new words only after
   the due reviews; then learn-ahead (FR-R9); then nothing-due state.
 - **FR-R5** **Correct my knowledge**: from the revealed answer the user can open an inline editor to
-  fix the word (translation/transcription/etc.) without leaving the session.
+  fix the word (translation/transcription/etc.) without leaving the session. **Improve** next to
+  it opens the full edit form with Improve running (FR-W8), and Save or Cancel return to the
+  session. The card is not graded, so it stays due and comes back in that session.
 - **FR-R6** Keyboard shortcuts: `Space` = show answer; `1`–`4` = Again/Hard/Good/Easy.
 - **FR-R7** New cards respect the **daily new-word limit** (`UserSettings.DailyNewLimit`).
 - **FR-R8** A word with no SRS state for a direction is treated as **new** for that direction (state
@@ -551,7 +602,8 @@ Auth via `Authorization: Bearer <jwt>` except register/login/refresh. All list e
 - `GET /api/languages` → catalog `[{ code, name }]`
 
 **Words**
-- `GET    /api/words?search=&tag=&page=&pageSize=` → paged words
+- `GET    /api/words?search=&tag=&incomplete=&page=&pageSize=` → paged words; `incomplete=true` = needs improving (FR-D1)
+- `GET    /api/words/incomplete/next?after=` → `{ wordId }`, the next word to improve after `after`, or null (FR-D9)
 - `GET    /api/words/{id}`
 - `POST   /api/words` (create; body includes translations[] + tags[])
 - `PUT    /api/words/{id}`
@@ -572,6 +624,10 @@ Auth via `Authorization: Bearer <jwt>` except register/login/refresh. All list e
 - `POST /api/translate` `{ text, sourceLanguage? }` → `{ sourceLanguage, inputKind,
   inputTranslations, cards[], wholeInput? }`, each card with `existingWordId?` (not persisted;
   shares the lookup rate limit; 400 / 422 / 502 / 503 per §3.8)
+- `POST /api/lookup/improve` `{ term, transcription?, partOfSpeech?, gender?, example?, notes?,
+  translations[] (text may be blank), excludeWordId? }` → `{ cards[] }` (Translate's card shape,
+  each with `existingWordId?`; not persisted; shares the lookup rate limit; 400 / 502 / 503 per
+  FR-W8)
 
 **Study**
 - `GET  /api/study/counts?tag=` → per-exercise `{ due, new, reviewedToday }`
@@ -603,8 +659,8 @@ All endpoints validate input and return RFC-7807 problem responses on error.
     hidden `<h1>` ("Choose a mode") names the page for screen readers.
   - `/study` — study dashboard: per-direction due/new/reviewed-today counts, tag filter, start
     buttons.
-  - `/study/:exercise` — review flow (prompt → reveal → grade), inline "correct" editor,
-    keyboard shortcuts.
+  - `/study/:exercise` — review flow (prompt → reveal → grade), inline "correct" editor and an
+    **Improve** button (FR-R5), keyboard shortcuts, speaker button (FR-D10).
   - `/translate` — Translate mode (§3.8): a phone-friendly input (Enter or the keyboard's Go
     translates, Shift+Enter breaks the line; no autocorrect/autocapitalize; 300 characters) and a
     language toggle (Auto + the user's languages; changing it re-translates a shown result).
@@ -620,10 +676,18 @@ All endpoints validate input and return RFC-7807 problem responses on error.
     the same tab, or a change of languages, starts a clean page. AI not configured ⇒ a
     message and a link to the manual add form; 422 ⇒ the server's message and a hint to pick
     the language by hand.
-  - `/words` — dictionary list: search, tag filter, pagination, row actions.
-  - `/words/new`, `/words/:id/edit` — add/edit form with **Look up** button and editable fields,
-    translations per known language, tags; for an existing word, **Study again** and
-    **Reset progress** (FR-D8).
+  - `/words` — dictionary list: search, a **Needs improving** chip (FR-D1, kept in the URL as
+    `?incomplete=true` so Back returns to it), tag filter, pagination, row actions, speaker
+    buttons (FR-D10). With the chip on, the list says how many words need improving, and Edit
+    opens the form in queue mode (FR-D9).
+  - `/words/new`, `/words/:id/edit` — add/edit form with editable fields, translations per known
+    language, tags.
+    - The add form has **Look up**; the edit form has **Improve** (FR-W8), with "Was:" hints and
+      the other cards. An existing word also has **Study again** and **Reset progress** (FR-D8).
+    - Query parameters on the edit form: `queue=incomplete` for queue mode (Improve on its own;
+      **Save & next**, **Skip**, **Done**), `improve=1` to run Improve once the word has loaded,
+      and `returnUrl` for where Save and Cancel go (checked like the sign-in `returnUrl`;
+      otherwise `/words`).
   - `/import` — upload `.apkg`, preview, confirm (with or without the review history), or
     **History only** for words already imported (FR-I9). Reached from the Dictionary page
     ("Import from Anki", next to "Add word"), not the toolbar.

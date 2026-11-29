@@ -267,3 +267,52 @@
   - New-card hints read "10 min / 10 min / 10 min / N d".
   - The repeat is an interval-0 card, so it is served before new words like any Again repeat (FR-R4).
 - **Links:** spec §5.2–5.3; `Core/Srs/Fsrs.cs`.
+
+## ADR-0015 — Improve existing words with AI
+- **Status:** Accepted (2026-11-29).
+- **Context:**
+  - About 940 words came from Anki thin and messy:
+    - no IPA, no example, and only the primary language's translation;
+    - often no `en`/`et`/`at`;
+    - sometimes IPA or the example inside the term, or Ukrainian in the English field;
+    - sometimes mixed-up meanings (`sund`).
+  - The owner wanted each word to read like a Translate card: the article, all main meanings,
+    examples and the pronunciation.
+  - Look up already worked on the edit form, but it fell short:
+    - it sent only the raw term and ignored the existing translations, so it couldn't tell which
+      word a card meant;
+    - it returned one card;
+    - it overwrote every field without showing what was there.
+- **Decision:**
+  - **Improve with AI** on the edit form (FR-W8). The form's content goes to Haiku, which returns
+    the word's own entry plus one card per further citation form the old card mixed in. The user
+    reviews it against "Was:" hints and saves.
+    - The word keeps its id, progress and tags.
+    - A split-off word is added on an explicit tap and inherits the tags.
+  - **Needs improving filter plus a queue** (FR-D1, FR-D9): Improve on its own, then Save & next
+    or Skip. The study card opens the same form with Improve running (FR-R5).
+  - **Pronunciation:** the IPA comes from Improve. Audio is the browser's own speech synthesis,
+    hidden without a voice for the language (FR-D10).
+  - **Prompt rules found by testing on real imported words:**
+    - only the term's form may change;
+    - a more common alternative goes into the note, never into the term;
+    - the note never talks about the flashcard;
+    - most cards need exactly one entry.
+- **Consequences:**
+  - One Haiku call per improved word (median about 3 s, about 10 s for a two-card answer). It
+    shares the per-user lookup rate limit.
+  - A card whose meanings point at one word stays one card. For example "sound, food, well" stays
+    the adjective `sund`, with the noun named in the note. Only a card that really mixes words
+    (such as "healthy; strait") is split.
+  - Haiku can invent an extra entry, and once suggested "en gift = marriage". Extra cards are only
+    saved by a tap, after the user has read them.
+  - Speech quality and availability depend on the device. Desktop Windows often has no Danish
+    voice, so the button stays hidden there.
+  - Not done:
+    - bulk improve without review;
+    - server-side text-to-speech;
+    - treating markup-only translations (`<br>`) as missing.
+- **Links:** spec FR-W8, FR-D1, FR-D9, FR-D10, FR-R5; `docs/decisions/word-improve.md`;
+  `Infrastructure/Lookup/ClaudeLookupProvider.cs`, `Core/WordImprover.cs`,
+  `Api/Controllers/LookupController.cs`, `features/words/word-form.component.ts`,
+  `core/speech.service.ts`.

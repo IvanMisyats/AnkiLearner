@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { StudyComponent } from './study.component';
 
@@ -107,5 +107,21 @@ describe('StudyComponent', () => {
 
     expect(fixture.componentInstance.exampleTranslations().map((t) => t.languageCode))
       .toEqual(['uk']);
+  });
+
+  it('Improve opens the edit form with Improve started and the session as the way back', async () => {
+    const fixture = await renderCard();
+    fixture.componentInstance.reveal();
+    fixture.detectChanges();
+    // vi.spyOn records the call; mockResolvedValue stops the real navigation.
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+      .find((b) => b.textContent!.includes('Improve'))!;
+    button.click();
+
+    expect(navigate).toHaveBeenCalledWith(['/words', 'w1', 'edit'], {
+      queryParams: { improve: 1, returnUrl: TestBed.inject(Router).url },
+    });
   });
 });

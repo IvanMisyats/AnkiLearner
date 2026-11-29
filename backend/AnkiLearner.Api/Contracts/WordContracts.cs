@@ -37,6 +37,9 @@ public record PagedResponse<T>(List<T> Items, int Total, int Page, int PageSize)
 
 public record DuplicateCheckResponse(bool Exists, Guid? WordId);
 
+/// <summary>GET /api/words/incomplete/next: the next word to improve, or null.</summary>
+public record NextWordResponse(Guid? WordId);
+
 public record TagDto(Guid Id, string Name, int Count);
 
 public record SaveTagRequest([Required, MaxLength(100)] string Name);

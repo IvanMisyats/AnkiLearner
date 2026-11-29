@@ -57,17 +57,19 @@ interface LanguageLine {
           <div class="note">{{ card().note }}</div>
         }
 
-        <!-- @switch works like a C# switch statement over the status value. -->
+        <!-- @switch works like a C# switch statement over the status value.
+             Every button has type="button": the edit form shows these cards inside its <form>,
+             where a bare <button> would also submit (save) the form. -->
         <div class="actions">
           @switch (status()) {
             @case ('new') {
-              <button mat-flat-button [disabled]="!canAdd()" (click)="add.emit()">
+              <button mat-flat-button type="button" [disabled]="!canAdd()" (click)="add.emit()">
                 <mat-icon>add</mat-icon>
                 Add
               </button>
             }
             @case ('adding') {
-              <button mat-flat-button disabled>
+              <button mat-flat-button type="button" disabled>
                 <mat-spinner diameter="18" />
                 Adding…
               </button>
@@ -84,14 +86,17 @@ interface LanguageLine {
                 <mat-icon>bookmark</mat-icon> In your dictionary
               </a>
               <div class="buttons">
-                <button mat-flat-button [disabled]="relearning()" (click)="studyAgain.emit()">
+                <button mat-flat-button type="button" [disabled]="relearning()" (click)="studyAgain.emit()">
                   <mat-icon>replay</mat-icon>
                   Study again
                 </button>
-                <button mat-button [disabled]="!canAdd()" (click)="add.emit()">Add anyway</button>
+                <button mat-button type="button" [disabled]="!canAdd()" (click)="add.emit()">Add anyway</button>
               </div>
             }
           }
+          <!-- <ng-content> shows whatever the parent puts between <app-translate-card> and its
+               closing tag, here extra buttons (the edit form's "Use for this word"). -->
+          <ng-content />
         </div>
       </mat-card-content>
     </mat-card>

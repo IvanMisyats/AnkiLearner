@@ -83,6 +83,11 @@ export interface PagedResponse<T> {
   pageSize: number;
 }
 
+/** GET /api/words/incomplete/next: the next word that needs improving, or null. */
+export interface NextWordResponse {
+  wordId: string | null;
+}
+
 export interface DuplicateCheckResponse {
   exists: boolean;
   wordId: string | null;
@@ -145,6 +150,30 @@ export interface TranslateResponse {
   cards: TranslateCardDto[];
   /** The whole multi-word input as one entry, when no card already is. */
   wholeInput: TranslateCardDto | null;
+}
+
+/**
+ * POST /api/lookup/improve: the edit form's current content, unsaved edits included.
+ * HTML fields go as they are; the server turns them into plain text for the AI.
+ */
+export interface ImproveRequest {
+  term: string;
+  transcription: string | null;
+  partOfSpeech: string | null;
+  gender: string | null;
+  example: string | null;
+  notes: string | null;
+  translations: TranslationDto[];
+  /** The word being improved, so its own split-off homograph is not flagged as already saved. */
+  excludeWordId: string | null;
+}
+
+/**
+ * The improved entries. cards[0] is the word's own entry; any further card is another word
+ * the old card mixed in (e.g. "et sund", a strait, next to "sund", healthy).
+ */
+export interface ImproveResponse {
+  cards: TranslateCardDto[];
 }
 
 export interface ImportPreviewResponse {

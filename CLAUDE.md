@@ -81,6 +81,7 @@ AnkiLearner/                  # repo root
       ADR.md                  #   decision log (why + what + cost), append-only
       <feature>.md            #   design records: long-form reasoning per big feature
     BACKLOG.md                # known defects + follow-ups deliberately not fixed yet
+    LOCAL_TESTING.md          # real-AI prompt checks, browser E2E, reading the SQL log
     IMPLEMENTATION_PLAN.md    # phased plan for implementing agents
   backend/
     AnkiLearner.slnx          # solution (new XML format; dotnet sln commands work with it)
@@ -180,6 +181,12 @@ highest-recall first. Settings: desired retention + pasted weights (fit them wit
 optimizer, also headless via the `anki` pip package). Design record: `docs/decisions/fsrs.md`.
 New cards get one 10-minute learning step (ADR-0014).
 
+**Improve existing words** (2026-11-29, merged; not yet deployed): the edit form's **Improve**
+(`POST /api/lookup/improve`) rewrites a thin or messy word, adding the article, all meanings, IPA
+and an example, and offers words the old card mixed in as separate cards. A **Needs improving**
+filter drives a Save & next queue, and the study card has an Improve button. A speaker button uses
+the browser's speech synthesis. Design record: `docs/decisions/word-improve.md` (ADR-0015).
+
 ## How to run
 
 ```bash
@@ -213,3 +220,11 @@ Server-level AI key (optional; AI lookup degrades gracefully without it):
 `dotnet user-secrets set "Anthropic:ApiKey" (Get-Clipboard) --project backend/AnkiLearner.Api`
 (or env `ANTHROPIC_API_KEY`). Integration tests swap in a fake provider, so a local key never
 makes them call the API.
+
+**Beyond the unit tests, see `docs/LOCAL_TESTING.md`:**
+- checking a prompt against the real AI with messy proof-of-concept words;
+- a headless-Chrome end-to-end run with Python Playwright;
+- rebuilding what the API did from its SQL log.
+
+A running `dotnet run` locks `bin/`, and `dotnet test --no-build` then reports stale results:
+stop the API before building.

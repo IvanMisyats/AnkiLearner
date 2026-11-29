@@ -39,4 +39,14 @@ public interface IWordLookupProvider
         string targetLanguage,
         IReadOnlyList<string> knownLanguages,
         CancellationToken ct);
+
+    /// <summary>Rewrites an existing, possibly incomplete or messy word as clean target-language
+    /// entries (spec FR-W8): the word's own entry first, then one card per further citation form
+    /// the word mixes in ("sund" and "et sund"). The raw cards are cleaned by
+    /// <see cref="TranslateShaper.CleanCards"/> before use.</summary>
+    Task<List<TranslateCard>> ImproveAsync(
+        ImproveInput word,
+        string targetLanguage,
+        IReadOnlyList<string> knownLanguages,
+        CancellationToken ct);
 }

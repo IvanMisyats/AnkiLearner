@@ -1,4 +1,14 @@
-import { escapeHtml, meaningsToHtml } from './word-html';
+import { escapeHtml, htmlToText, meaningsToHtml } from './word-html';
+
+describe('htmlToText', () => {
+  it('returns the visible text, entities decoded and whitespace collapsed', () => {
+    expect(htmlToText('<b>en</b>&nbsp;hund\n <i>a &lt; b</i>')).toBe('en hund a < b');
+  });
+
+  it('never runs what it parses', () => {
+    expect(htmlToText('<img src=x onerror="alert(1)">tekst<script>alert(2)</script>')).toBe('tekstalert(2)');
+  });
+});
 
 describe('escapeHtml', () => {
   it('escapes the characters that would turn text into markup', () => {

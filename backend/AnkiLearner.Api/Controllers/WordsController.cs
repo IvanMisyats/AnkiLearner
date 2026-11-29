@@ -25,6 +25,7 @@ public class WordsController(
     public async Task<ActionResult<PagedResponse<WordDto>>> List(
         [FromQuery] string? search,
         [FromQuery] string? tag,
+        [FromQuery] bool incomplete = false,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 25,
         CancellationToken ct = default)
@@ -32,7 +33,10 @@ public class WordsController(
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 200);
 
-        var query = await ScopedWordsAsync(ct);
+        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
+        var query = ScopedWords(settings);
+        if (incomplete)
+            query = WhereNeedsImproving(query, settings.KnownLanguages);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -53,8 +57,7 @@ public class WordsController(
         }
 
         var total = await query.CountAsync(ct);
-        var words = await query
-            .OrderByDescending(w => w.CreatedAt)
+        var words = await InListOrder(query)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Include(w => w.Translations)
@@ -63,6 +66,28 @@ public class WordsController(
             .ToListAsync(ct);
 
         return new PagedResponse<WordDto>(words.Select(ToDto).ToList(), total, page, pageSize);
+    }
+
+    /// <summary>The next word that needs improving after <paramref name="after"/>, in list order,
+    /// wrapping round to the start (spec FR-D9). Never <paramref name="after"/> itself; null when
+    /// no other word needs improving. Saving and skipping both move on, since the position is
+    /// what counts, not whether <paramref name="after"/> is still incomplete. An unknown
+    /// <paramref name="after"/> (deleted meanwhile) starts from the top.</summary>
+    [HttpGet("incomplete/next")]
+    public async Task<ActionResult<NextWordResponse>> NextIncomplete([FromQuery] Guid? after, CancellationToken ct)
+    {
+        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
+        // Postgres orders the ids with `after` itself included, so its place is known even once it
+        // is complete. (Comparing Guids in .NET would not match Postgres's uuid order.)
+        var ids = await InListOrder(WhereNeedsImproving(ScopedWords(settings), settings.KnownLanguages, orId: after))
+            .Select(w => w.Id)
+            .ToListAsync(ct);
+
+        var index = after is { } id ? ids.IndexOf(id) : -1;
+        var next = ids.Skip(index + 1).Concat(ids.Take(Math.Max(index, 0)))
+            .Select(i => (Guid?)i)
+            .FirstOrDefault();
+        return new NextWordResponse(next);
     }
 
     [HttpGet("{id:guid}")]
@@ -236,13 +261,22 @@ public class WordsController(
         return NoContent();
     }
 
-    /// <summary>Words visible right now: the user's words in their current learning language.</summary>
-    private async Task<IQueryable<Word>> ScopedWordsAsync(CancellationToken ct) =>
-        ScopedWords(await settingsService.GetOrCreateAsync(currentUser.UserId, ct));
-
     private IQueryable<Word> ScopedWords(UserSettings settings) =>
         db.Words.Where(w =>
             w.UserId == currentUser.UserId && w.LanguageCode == settings.LearningLanguage);
+
+    /// <summary>The list's order: newest first, then by id, since imported words share one
+    /// <c>CreatedAt</c> and paging must be stable.</summary>
+    private static IQueryable<Word> InListOrder(IQueryable<Word> words) =>
+        words.OrderByDescending(w => w.CreatedAt).ThenByDescending(w => w.Id);
+
+    /// <summary>Words that need improving (spec FR-D1): no transcription, no example, or a current
+    /// known language without a translation. The word <paramref name="orId"/> is kept regardless.</summary>
+    private static IQueryable<Word> WhereNeedsImproving(IQueryable<Word> words, List<string> known, Guid? orId = null) =>
+        words.Where(w => w.Id == orId
+            || w.Transcription == null || w.Transcription == ""
+            || w.Example == null || w.Example == ""
+            || w.Translations.Count(t => known.Contains(t.LanguageCode) && t.Text != "") < known.Count);
 
     private async Task<Word?> LoadOwnedWordAsync(Guid id, bool track, CancellationToken ct)
     {

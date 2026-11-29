@@ -6,12 +6,13 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { StudyApi, WordsApi } from '../../core/api.services';
 import { ExerciseType, ReviewGrade, StudyCardDto } from '../../core/api.types';
 import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
+import { SpeakButtonComponent } from '../../core/speak-button.component';
 
 /**
  * AnkiDroid-style review loop (spec §3.6): prompt → "Show answer" → grade with
@@ -22,7 +23,7 @@ import { NotifyService } from '../../core/notify.service';
   selector: 'app-study',
   imports: [
     FormsModule, RouterLink, MatCardModule, MatButtonModule, MatIconModule,
-    MatFormFieldModule, MatInputModule, MatProgressSpinnerModule,
+    MatFormFieldModule, MatInputModule, MatProgressSpinnerModule, SpeakButtonComponent,
   ],
   template: `
     <div class="page">
@@ -42,11 +43,23 @@ import { NotifyService } from '../../core/notify.service';
 
         <mat-card appearance="outlined" class="card">
           <mat-card-content>
-            <div class="prompt" [innerHTML]="card()!.prompt"></div>
+            <!-- The speaker reads the learning-language word: on the prompt when it is the
+                 prompt, otherwise only after the reveal, so it never gives the answer away. -->
+            <div class="side">
+              <div class="prompt" [innerHTML]="card()!.prompt"></div>
+              @if (exercise === 'TargetToKnown') {
+                <app-speak-button [text]="card()!.word.term" [language]="card()!.word.languageCode" />
+              }
+            </div>
 
             @if (revealed()) {
               <hr />
-              <div class="answer" [innerHTML]="card()!.answer"></div>
+              <div class="side">
+                <div class="answer" [innerHTML]="card()!.answer"></div>
+                @if (exercise === 'KnownToTarget') {
+                  <app-speak-button [text]="card()!.word.term" [language]="card()!.word.languageCode" />
+                }
+              </div>
               @if (card()!.word.transcription) {
                 <div class="extra transcription">{{ card()!.word.transcription }}</div>
               }
@@ -84,10 +97,17 @@ import { NotifyService } from '../../core/notify.service';
                   </div>
                 </div>
               } @else {
-                <button mat-button class="correct-button" (click)="startEditing()">
-                  <mat-icon>edit</mat-icon>
-                  Correct this word
-                </button>
+                <div class="correct-buttons">
+                  <button mat-button (click)="startEditing()">
+                    <mat-icon>edit</mat-icon>
+                    Correct this word
+                  </button>
+                  <!-- Opens the full edit form with Improve running; Save or Cancel come back here. -->
+                  <button mat-button (click)="improve()">
+                    <mat-icon>auto_awesome</mat-icon>
+                    Improve
+                  </button>
+                </div>
               }
             }
           </mat-card-content>
@@ -136,6 +156,7 @@ import { NotifyService } from '../../core/notify.service';
     }
 
     .card { flex: 1; }
+    .side { display: flex; align-items: center; gap: 4px; }
     .prompt { font-size: 24px; line-height: 1.4; padding: 8px 0; }
     .answer { font-size: 20px; line-height: 1.4; padding: 8px 0; }
     hr { border: none; border-top: 1px solid var(--mat-sys-outline-variant); margin: 8px 0; }
@@ -147,7 +168,7 @@ import { NotifyService } from '../../core/notify.service';
       font-size: 11px; margin-right: 6px; vertical-align: middle; font-style: normal;
     }
 
-    .correct-button { margin-top: 12px; }
+    .correct-buttons { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 4px; }
     .edit-panel { margin-top: 12px; }
     .full { width: 100%; }
     .edit-buttons { display: flex; gap: 8px; }
@@ -181,6 +202,7 @@ export class StudyComponent implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly notify = inject(NotifyService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
   readonly card = signal<StudyCardDto | null>(null);
   readonly remaining = signal(0);
@@ -203,7 +225,8 @@ export class StudyComponent implements OnInit {
     });
   });
 
-  private exercise: ExerciseType = 'TargetToKnown';
+  /** The direction studied; the template reads it to place the speaker button. */
+  exercise: ExerciseType = 'TargetToKnown';
   private tag: string | undefined;
   private grading = false;
 
@@ -256,6 +279,16 @@ export class StudyComponent implements OnInit {
     } finally {
       this.grading = false;
     }
+  }
+
+  /**
+   * "Improve" (spec FR-W8): the word's edit form with Improve started. The card is not graded,
+   * so it stays due and comes back in this session.
+   */
+  improve(): void {
+    const id = this.card()?.word.id;
+    if (!id) return;
+    this.router.navigate(['/words', id, 'edit'], { queryParams: { improve: 1, returnUrl: this.router.url } });
   }
 
   startEditing(): void {

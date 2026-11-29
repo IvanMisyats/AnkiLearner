@@ -7,18 +7,19 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { TagsApi, WordsApi } from '../../core/api.services';
 import { TagDto, WordDto } from '../../core/api.types';
 import { ConfirmService } from '../../core/confirm.service';
 import { NotifyService } from '../../core/notify.service';
+import { SpeakButtonComponent } from '../../core/speak-button.component';
 
 @Component({
   selector: 'app-words-list',
   imports: [
     RouterLink, MatFormFieldModule, MatInputModule, MatButtonModule, MatIconModule,
-    MatCardModule, MatChipsModule, MatPaginatorModule, MatProgressSpinnerModule,
+    MatCardModule, MatChipsModule, MatPaginatorModule, MatProgressSpinnerModule, SpeakButtonComponent,
   ],
   template: `
     <div class="page">
@@ -36,16 +37,26 @@ import { NotifyService } from '../../core/notify.service';
         </a>
       </div>
 
-      @if (tags().length > 0) {
-        <mat-chip-listbox multiple class="tag-filter" aria-label="Filter by tag">
-          @for (tag of tags(); track tag.id) {
-            <mat-chip-option
-              [selected]="selectedTags().includes(tag.name)"
-              (selectionChange)="toggleTag(tag.name, $event.selected)">
-              {{ tag.name }} ({{ tag.count }})
-            </mat-chip-option>
-          }
-        </mat-chip-listbox>
+      <mat-chip-listbox multiple class="tag-filter" aria-label="Filter">
+        <mat-chip-option
+          [selected]="incomplete()"
+          (selectionChange)="toggleIncomplete($event.selected)">
+          Needs improving
+        </mat-chip-option>
+        @for (tag of tags(); track tag.id) {
+          <mat-chip-option
+            [selected]="selectedTags().includes(tag.name)"
+            (selectionChange)="toggleTag(tag.name, $event.selected)">
+            {{ tag.name }} ({{ tag.count }})
+          </mat-chip-option>
+        }
+      </mat-chip-listbox>
+
+      @if (incomplete() && !loading() && total() > 0) {
+        <p class="queue-hint">
+          {{ total() }} {{ total() === 1 ? 'word needs' : 'words need' }} improving (no IPA, no example,
+          or a missing translation). Open one: Improve runs on its own, and Save &amp; next moves on.
+        </p>
       }
 
       @if (loading()) {
@@ -53,7 +64,9 @@ import { NotifyService } from '../../core/notify.service';
       } @else if (words().length === 0) {
         <mat-card appearance="outlined" class="empty">
           <mat-card-content>
-            @if (search() || selectedTags().length > 0) {
+            @if (incomplete() && !search() && selectedTags().length === 0) {
+              <p>No word needs improving.</p>
+            } @else if (search() || selectedTags().length > 0 || incomplete()) {
               <p>No words match your filter.</p>
             } @else {
               <p>Your dictionary is empty. Add your first word or import an Anki deck.</p>
@@ -68,6 +81,7 @@ import { NotifyService } from '../../core/notify.service';
                    binding sanitizes again on render (defense in depth). -->
               <div class="term-row">
                 <span class="term" [innerHTML]="word.term"></span>
+                <app-speak-button [text]="word.term" [language]="word.languageCode" />
                 @if (word.transcription) {
                   <span class="transcription">{{ word.transcription }}</span>
                 }
@@ -90,7 +104,11 @@ import { NotifyService } from '../../core/notify.service';
               }
             </div>
             <div class="actions">
-              <a mat-icon-button [routerLink]="['/words', word.id, 'edit']" aria-label="Edit">
+              <!-- From the "Needs improving" filter the form opens in queue mode. -->
+              <a
+                mat-icon-button aria-label="Edit"
+                [routerLink]="['/words', word.id, 'edit']"
+                [queryParams]="incomplete() ? { queue: 'incomplete' } : null">
                 <mat-icon>edit</mat-icon>
               </a>
               <button mat-icon-button (click)="remove(word)" aria-label="Delete">
@@ -118,6 +136,7 @@ import { NotifyService } from '../../core/notify.service';
     }
     .search { flex: 1 1 200px; }
     .tag-filter { margin-bottom: 12px; display: block; }
+    .queue-hint { margin: 0 0 12px; color: var(--mat-sys-on-surface-variant); font-size: 14px; }
     .center { display: flex; justify-content: center; padding: 32px; }
     .empty { text-align: center; color: var(--mat-sys-on-surface-variant); }
 
@@ -147,6 +166,8 @@ export class WordsListComponent implements OnInit {
   private readonly tagsApi = inject(TagsApi);
   private readonly notify = inject(NotifyService);
   private readonly confirm = inject(ConfirmService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
   readonly words = signal<WordDto[]>([]);
   readonly tags = signal<TagDto[]>([]);
@@ -154,6 +175,8 @@ export class WordsListComponent implements OnInit {
   readonly page = signal(1);
   readonly search = signal('');
   readonly selectedTags = signal<string[]>([]);
+  /** The "Needs improving" filter; kept in the URL (?incomplete=true) so Back returns to it. */
+  readonly incomplete = signal(this.route.snapshot.queryParamMap.get('incomplete') === 'true');
   readonly loading = signal(true);
   readonly pageSize = 25;
 
@@ -164,6 +187,15 @@ export class WordsListComponent implements OnInit {
     firstValueFrom(this.tagsApi.list())
       .then((tags) => this.tags.set(tags))
       .catch(() => {});
+    // The page is reused when only the query changes, e.g. the toolbar's Dictionary link from
+    // /words?incomplete=true to /words: follow the URL. (The chip's own change already matches.)
+    this.route.queryParamMap.subscribe((query) => {
+      const incomplete = query.get('incomplete') === 'true';
+      if (incomplete === this.incomplete()) return;
+      this.incomplete.set(incomplete);
+      this.page.set(1);
+      this.load();
+    });
   }
 
   onSearch(event: Event): void {
@@ -180,6 +212,20 @@ export class WordsListComponent implements OnInit {
     const current = this.selectedTags();
     this.selectedTags.set(selected ? [...current, name] : current.filter((t) => t !== name));
     this.page.set(1);
+    this.load();
+  }
+
+  toggleIncomplete(selected: boolean): void {
+    // A chip that starts out selected (?incomplete=true) also reports that as a change.
+    if (selected === this.incomplete()) return;
+    this.incomplete.set(selected);
+    this.page.set(1);
+    // Update the URL without a new history entry or reloading the page.
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { incomplete: selected ? true : null }, // null removes the parameter
+      replaceUrl: true,
+    });
     this.load();
   }
 
@@ -212,6 +258,7 @@ export class WordsListComponent implements OnInit {
       const result = await firstValueFrom(this.wordsApi.list({
         search: this.search() || undefined,
         tag: this.selectedTags().join(',') || undefined,
+        incomplete: this.incomplete(),
         page: this.page(),
         pageSize: this.pageSize,
       }));

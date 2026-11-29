@@ -12,6 +12,15 @@ export function escapeHtml(text: string): string {
 }
 
 /**
+ * The visible text of an HTML field, whitespace collapsed ("<b>en</b>&nbsp;hund" → "en hund").
+ * DOMParser builds an inert document: nothing in it runs or loads.
+ */
+export function htmlToText(html: string): string {
+  const text = new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Turns a list of meanings into one translation field: none → '', one → the escaped
  * text, several → a numbered HTML list (spec FR-W3). Blank meanings are skipped.
  */

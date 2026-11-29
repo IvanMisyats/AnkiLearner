@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AnkiLearner.Core;
 using AnkiLearner.Core.Abstractions;
 using AnkiLearner.Infrastructure.Lookup;
 using Microsoft.Extensions.Options;
@@ -42,6 +43,7 @@ public class ClaudeLookupProviderTests
         {
             ClaudeLookupProvider.BuildSystemPrompt(target, ["en"]),
             ClaudeLookupProvider.BuildTranslateSystemPrompt(target, ["en"]),
+            ClaudeLookupProvider.BuildImproveSystemPrompt(target, ["en"]),
         })
         {
             Assert.Contains("- term: the lemma (base/dictionary form)", prompt);
@@ -55,6 +57,8 @@ public class ClaudeLookupProviderTests
             Assert.DoesNotContain("\"et\"", prompt);
             Assert.DoesNotContain("\"barn\"", prompt);
             Assert.DoesNotContain("\"en gift\"", prompt);
+            Assert.DoesNotContain("\"et sund\"", prompt);
+            Assert.DoesNotContain("infinitive marker", prompt);
             Assert.Contains("in square brackets", prompt);
         }
     }
@@ -87,6 +91,48 @@ public class ClaudeLookupProviderTests
         var message = ClaudeLookupProvider.BuildTranslateUserMessage("gift", "en");
         Assert.StartsWith("Source language: en (English), set by the user", message);
         Assert.EndsWith("\ngift", message);
+    }
+
+    [Fact]
+    public void BuildImproveSystemPrompt_CoversLanguagesRulesAndCap()
+    {
+        var prompt = ClaudeLookupProvider.BuildImproveSystemPrompt("da", ["en", "uk"]);
+
+        Assert.Contains("Danish dictionary editor", prompt);
+        Assert.Contains("knows: English, Ukrainian", prompt);
+        Assert.Contains("a noun without its article or a verb without its infinitive marker", prompt);
+        Assert.Contains("The first card is the flashcard's own entry", prompt);
+        Assert.Contains("fix only its form (article, infinitive marker, capitalization)", prompt);
+        Assert.Contains("Never swap in a different word or phrase", prompt);
+        Assert.Contains("(like \"sund\", healthy, and \"et sund\", a strait)", prompt);
+        Assert.Contains($"at most {WordImprover.MaxCards} cards", prompt);
+        Assert.Contains("Most flashcards need exactly one card", prompt);
+        Assert.Contains("never split it into its words", prompt);
+        Assert.Contains("for each language code (en, uk), up to 4 distinct meanings", prompt);
+        Assert.Contains("note: one short usage tip in English about the word itself", prompt);
+        Assert.Contains("never mention the flashcard", prompt);
+        // One citation-form rule for every path.
+        Assert.Contains(ClaudeLookupProvider.CitationFormRule("da"), prompt);
+    }
+
+    [Fact]
+    public void BuildImproveUserMessage_IsTheWordAsJson_WithReadableText()
+    {
+        var message = ClaudeLookupProvider.BuildImproveUserMessage(new ImproveInput(
+            "vred /vreːˀð/", "", "", "", "", "",
+            new() { ["en"] = "angry\n<b>", ["uk"] = "злий" },
+            new() { ["en"] = "", ["uk"] = "" }));
+
+        using var doc = JsonDocument.Parse(message);
+        var root = doc.RootElement;
+        Assert.Equal(
+            ["term", "transcription", "part_of_speech", "gender", "translations", "example", "example_translations", "notes"],
+            root.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("vred /vreːˀð/", root.GetProperty("term").GetString());
+        Assert.Equal("angry\n<b>", root.GetProperty("translations").GetProperty("en").GetString());
+        // Not \u-escaped: the model reads the text as it is.
+        Assert.Contains("злий", message);
+        Assert.Contains("ˀ", message);
     }
 
     [Fact]
@@ -140,12 +186,16 @@ public class ClaudeLookupProviderTests
     [Theory]
     [InlineData("lookup", 3)]    // root card, meanings, example_translations
     [InlineData("translate", 5)] // root, input_translations, card, meanings, example_translations
+    [InlineData("improve", 4)]   // root, card, meanings, example_translations
     public void Schemas_CloseEveryObject_RequireEveryProperty_AndAvoidUnsupportedKeywords(
         string schema, int expectedObjects)
     {
-        using var doc = Parse(schema == "lookup"
-            ? ClaudeLookupProvider.BuildSchema(["en", "uk"])
-            : ClaudeLookupProvider.BuildTranslateSchema("da", ["en", "uk"]));
+        using var doc = Parse(schema switch
+        {
+            "lookup" => ClaudeLookupProvider.BuildSchema(["en", "uk"]),
+            "translate" => ClaudeLookupProvider.BuildTranslateSchema("da", ["en", "uk"]),
+            _ => ClaudeLookupProvider.BuildImproveSchema(["en", "uk"]),
+        });
 
         var objects = 0;
         void Walk(JsonElement element, string path)
@@ -339,6 +389,46 @@ public class ClaudeLookupProviderTests
     }
 
     [Fact]
+    public void ParseImproveResult_MapsEveryCardObject_InOrder()
+    {
+        const string json = """
+            {
+              "cards": [
+                {
+                  "term": "sund", "transcription": "[ˈsɔnˀ]", "part_of_speech": "adjective", "gender": "",
+                  "meanings": { "en": ["healthy", "sound"], "uk": ["здоровий"] },
+                  "example": "Frugt er sundt.",
+                  "example_translations": { "en": "Fruit is healthy.", "uk": "Фрукти корисні." },
+                  "note": "Not the noun et sund (a strait)."
+                },
+                "not a card",
+                { "term": "et sund", "meanings": { "en": ["strait"] } }
+              ]
+            }
+            """;
+
+        var cards = ClaudeLookupProvider.ParseImproveResult(json, ["en", "uk"]);
+
+        Assert.Equal(["sund", "et sund"], cards.Select(c => c.Term));
+        Assert.Equal("[ˈsɔnˀ]", cards[0].Transcription);
+        Assert.Equal(["healthy", "sound"], cards[0].Meanings["en"]);
+        Assert.Equal("Фрукти корисні.", cards[0].ExampleTranslations["uk"]);
+        Assert.Equal("Not the noun et sund (a strait).", cards[0].Note);
+        Assert.Equal([], cards[1].Meanings["uk"]); // a missing language is an empty list
+        Assert.Equal("", cards[1].Example);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{ \"cards\": \"sund\" }")]
+    public void ParseImproveResult_WithoutACardList_IsEmpty(string json) =>
+        Assert.Empty(ClaudeLookupProvider.ParseImproveResult(json, ["en"]));
+
+    [Fact]
+    public void ParseImproveResult_RejectsANonObjectRoot() =>
+        Assert.Throws<InvalidOperationException>(() => ClaudeLookupProvider.ParseImproveResult("[]", ["en"]));
+
+    [Fact]
     public void ParseTranslateResult_RejectsANonObjectRoot() =>
         Assert.Throws<InvalidOperationException>(
             () => ClaudeLookupProvider.ParseTranslateResult("[]", "hund", "da", ["en"]));
@@ -353,8 +443,10 @@ public class ClaudeLookupProviderTests
             () => ClaudeLookupProvider.ParseTranslateResult(json, "hund", "da", ["en"]));
         var lookup = Assert.Throws<InvalidOperationException>(
             () => ClaudeLookupProvider.ParseResult(json, ["en"]));
+        var improve = Assert.Throws<InvalidOperationException>(
+            () => ClaudeLookupProvider.ParseImproveResult(json, ["en"]));
 
-        foreach (var ex in new[] { translate, lookup })
+        foreach (var ex in new[] { translate, lookup, improve })
         {
             Assert.Equal("The provider returned malformed JSON.", ex.Message);
             Assert.Null(ex.InnerException);
@@ -431,6 +523,8 @@ public class ClaudeLookupProviderTests
             () => provider.LookupAsync("hund", "da", ["en"], CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => provider.TranslateAsync("hund", null, "da", ["en"], CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ImproveAsync(
+            new ImproveInput("hund", "", "", "", "", "", [], []), "da", ["en"], CancellationToken.None));
     }
 
     [Fact]

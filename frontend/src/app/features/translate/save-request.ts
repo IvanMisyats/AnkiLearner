@@ -5,14 +5,19 @@ import { escapeHtml, meaningsToHtml } from '../../core/word-html';
 export const TRANSLATED_TAG = 'translated';
 
 /**
- * Builds the POST /api/words body for a translate card (one-tap Add).
+ * Builds the POST /api/words body for an AI card: a Translate card (one-tap Add), or a word
+ * that Improve split off an existing one, which passes that word's tags instead.
  *
  * The card's text is plain AI output: the HTML fields (term, example, notes, translation
  * text and example translation) are escaped, the plain-text fields (transcription, part of
  * speech, gender) are sent as they are. A known language without meanings is left out —
  * the server rejects a translation with empty text.
  */
-export function toSaveWordRequest(card: TranslateCardDto, knownLanguages: string[]): SaveWordRequest {
+export function toSaveWordRequest(
+  card: TranslateCardDto,
+  knownLanguages: string[],
+  tags: string[] = [TRANSLATED_TAG], // "= ..." is a default value, as in C#
+): SaveWordRequest {
   const translations: TranslationDto[] = [];
   for (const code of knownLanguages) {
     const text = meaningsToHtml(card.meanings[code] ?? []);
@@ -32,7 +37,7 @@ export function toSaveWordRequest(card: TranslateCardDto, knownLanguages: string
     example: htmlOrNull(card.example),
     notes: htmlOrNull(card.note),
     translations,
-    tags: [TRANSLATED_TAG],
+    tags,
   };
 }
 

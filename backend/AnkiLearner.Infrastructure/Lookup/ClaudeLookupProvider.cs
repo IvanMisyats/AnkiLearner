@@ -8,10 +8,11 @@ using Microsoft.Extensions.Options;
 namespace AnkiLearner.Infrastructure.Lookup;
 
 /// <summary>
-/// Word lookup and Translate via the Claude API with structured outputs (spec FR-P2, §3.8). The
-/// prompts and JSON schemas are generalized to any target language and set of known languages;
-/// the lookup was ported from the DanishLearner POC's WordLookupService. Both share one card
-/// schema and one citation-form rule, so both ways of adding a word save it alike.
+/// Word lookup, Translate and Improve via the Claude API with structured outputs (spec FR-P2,
+/// §3.8, FR-W8). The prompts and JSON schemas are generalized to any target language and set of
+/// known languages; the lookup was ported from the DanishLearner POC's WordLookupService. All
+/// three share one card schema and one citation-form rule, so every way of adding or fixing a
+/// word saves it alike.
 /// </summary>
 public class ClaudeLookupProvider : IWordLookupProvider
 {
@@ -51,6 +52,17 @@ public class ClaudeLookupProvider : IWordLookupProvider
             BuildTranslateUserMessage(text, sourceLanguage),
             ct);
         return ParseTranslateResult(json, text, targetLanguage, knownLanguages);
+    }
+
+    public async Task<List<TranslateCard>> ImproveAsync(
+        ImproveInput word, string targetLanguage, IReadOnlyList<string> knownLanguages, CancellationToken ct)
+    {
+        var json = await CreateAsync(
+            BuildImproveSystemPrompt(targetLanguage, knownLanguages),
+            BuildImproveSchema(knownLanguages),
+            BuildImproveUserMessage(word),
+            ct);
+        return ParseImproveResult(json, knownLanguages);
     }
 
     /// <summary>One structured-output call; returns the JSON text. The exceptions this class throws
@@ -210,6 +222,56 @@ public class ClaudeLookupProvider : IWordLookupProvider
             """;
     }
 
+    /// <summary>System prompt for Improve (spec FR-W8): rewrite one existing, often messy word.
+    /// The word itself comes as JSON in the user turn (<see cref="BuildImproveUserMessage"/>).</summary>
+    public static string BuildImproveSystemPrompt(string targetLanguage, IReadOnlyList<string> knownLanguages)
+    {
+        var target = LanguageCatalog.DisplayName(targetLanguage);
+        var known = string.Join(", ", knownLanguages.Select(LanguageCatalog.DisplayName));
+        var codes = string.Join(", ", knownLanguages);
+        var firstKnown = LanguageCatalog.DisplayName(knownLanguages.FirstOrDefault() ?? "en");
+        var particles = TermNormalizer.HasParticles(targetLanguage);
+        var missingParticle = particles ? "a noun without its article or a verb without its infinitive marker, " : "";
+        var fixableForm = particles ? "article, infinitive marker, capitalization" : "base form, capitalization";
+        // Danish examples only where they are true.
+        var homographExample = targetLanguage == "da" ? """ (like "sund", healthy, and "et sund", a strait)""" : "";
+
+        return $"""
+            You are a {target} dictionary editor for a learner who knows: {known}.
+            The user sends one of their {target} flashcards as JSON. It is often incomplete or messy, typically imported from an old flashcard deck: {missingParticle}a transcription or an example sentence inside the term, a translation in the wrong language's field, vague or mixed-up translations, empty fields.
+            Return cards: complete, clean dictionary entries for what the flashcard teaches.
+            - The first card is the flashcard's own entry. Its term is the flashcard's term in citation form: fix only its form ({fixableForm}), drop stray content and complete an expression that is cut short. Never swap in a different word or phrase, even one you find more common: say so in the note instead. Use the existing translations to tell which word is meant, and keep those that are right.
+            - Add another card only if the flashcard mixes up words with different citation forms{homographExample}: one card per citation form, at most {WordImprover.MaxCards} cards. Senses of one citation form stay together in one card. Most flashcards need exactly one card.
+            - A phrase or expression stays one card, whole: never split it into its words.
+            Each card:
+            {HeadwordFields(targetLanguage)}
+            - meanings: for each language code ({codes}), up to 4 distinct meanings in that language covering the main senses, most common first, each a single word or short phrase (no full sentences)
+            - example: one short, natural {target} sentence using the term
+            - example_translations: the example in each language ({codes})
+            - note: one short usage tip in {firstKnown} about the word itself (how it is used, or how it differs from a similar word). It is saved on the word, so never mention the flashcard, its old content or these instructions. "" if nothing useful
+            Be accurate and concise.
+            """;
+    }
+
+    // Keeps "ø" and Cyrillic readable (and cheaper in tokens) instead of \u escapes. The output
+    // goes to the model, never into HTML.
+    private static readonly JsonSerializerOptions PromptJson =
+        new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>The user turn for Improve: the word as a JSON object, every field present.</summary>
+    public static string BuildImproveUserMessage(ImproveInput word) =>
+        JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["term"] = word.Term,
+            ["transcription"] = word.Transcription,
+            ["part_of_speech"] = word.PartOfSpeech,
+            ["gender"] = word.Gender,
+            ["translations"] = word.Translations,
+            ["example"] = word.Example,
+            ["example_translations"] = word.ExampleTranslations,
+            ["notes"] = word.Notes,
+        }, PromptJson);
+
     /// <summary>The user turn. A chosen source language goes here rather than into the schema,
     /// so every request of a user shares one schema (each new schema has a compile cost).</summary>
     public static string BuildTranslateUserMessage(string text, string? sourceLanguage) =>
@@ -237,6 +299,14 @@ public class ClaudeLookupProvider : IWordLookupProvider
             ["cards"] = new { type = "array", items = CardSchema(knownLanguages, withNote: true) },
         }));
     }
+
+    /// <summary>JSON schema for Improve: a list of cards (the cap lives in the prompt and in
+    /// <see cref="TranslateShaper.CleanCards"/>; the schema cannot express it).</summary>
+    public static Dictionary<string, JsonElement> BuildImproveSchema(IReadOnlyList<string> knownLanguages) =>
+        ToSchema(ObjectSchema(new Dictionary<string, object>
+        {
+            ["cards"] = new { type = "array", items = CardSchema(knownLanguages, withNote: true) },
+        }));
 
     private static readonly object StringSchema = new { type = "string" };
 
@@ -303,12 +373,7 @@ public class ClaudeLookupProvider : IWordLookupProvider
         };
 
         var inputTranslations = Property(root, "input_translations");
-        var cards = Property(root, "cards") is { ValueKind: JsonValueKind.Array } list
-            ? list.EnumerateArray()
-                .Where(c => c.ValueKind == JsonValueKind.Object)
-                .Select(c => ParseCard(c, knownLanguages))
-                .ToList()
-            : [];
+        var cards = ParseCards(root, knownLanguages);
 
         return new TranslateResult(
             source,
@@ -317,6 +382,22 @@ public class ClaudeLookupProvider : IWordLookupProvider
                 .ToDictionary(code => code, code => GetString(inputTranslations, code)),
             cards);
     }
+
+    /// <summary>Maps the model's Improve JSON: every object in <c>cards</c>, in order. Missing or
+    /// malformed cards → an empty list (the caller treats that as a provider failure).</summary>
+    public static List<TranslateCard> ParseImproveResult(string json, IReadOnlyList<string> knownLanguages)
+    {
+        using var doc = ParseJson(json);
+        return ParseCards(RootObject(doc), knownLanguages);
+    }
+
+    private static List<TranslateCard> ParseCards(JsonElement root, IReadOnlyList<string> knownLanguages) =>
+        Property(root, "cards") is { ValueKind: JsonValueKind.Array } list
+            ? list.EnumerateArray()
+                .Where(c => c.ValueKind == JsonValueKind.Object)
+                .Select(c => ParseCard(c, knownLanguages))
+                .ToList()
+            : [];
 
     private static TranslateCard ParseCard(JsonElement card, IReadOnlyList<string> knownLanguages)
     {

@@ -43,6 +43,29 @@ public class FakeLookupProvider(bool available, bool throws = false) : IWordLook
         return Task.FromResult(OnTranslate(text, sourceLanguage));
     }
 
+    /// <summary>Builds the raw Improve cards from the input. Defaults to one card whose term is
+    /// the input term, with a meaning per known language.</summary>
+    public Func<ImproveInput, IReadOnlyList<string>, List<TranslateCard>> OnImprove { get; set; } = (word, known) =>
+    [
+        new TranslateCard(
+            word.Term, "[ˈtɛst]", "noun", "en",
+            known.ToDictionary(c => c, c => new List<string> { $"improved-{c}" }),
+            $"Example with {word.Term}.",
+            known.ToDictionary(c => c, c => $"example-{c}"),
+            "A note."),
+    ];
+
+    /// <summary>The input of the last ImproveAsync call.</summary>
+    public ImproveInput? LastImproveInput { get; private set; }
+
+    public Task<List<TranslateCard>> ImproveAsync(
+        ImproveInput word, string targetLanguage, IReadOnlyList<string> knownLanguages, CancellationToken ct)
+    {
+        LastImproveInput = word;
+        if (throws) throw new InvalidOperationException("Simulated provider failure.");
+        return Task.FromResult(OnImprove(word, knownLanguages));
+    }
+
     /// <summary>When set, LookupAsync throws this instead of answering.</summary>
     public Exception? LookupFailure { get; init; }
 

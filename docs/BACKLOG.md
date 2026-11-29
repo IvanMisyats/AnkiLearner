@@ -41,8 +41,18 @@
 - **Symptom:** FSRS counts elapsed time in calendar days (as Anki does), but splits them at UTC midnight, the app's day everywhere (FR-R1, FR-R7). Anki splits at 04:00 local time. For a European user the two hardly ever split a session differently. For a user in UTC−5, two reviews at 18:50 and 19:10 local fall on different UTC days, so the second one gets the long-term formula: a 20-minute gap counts as a day and Stability jumps.
 - **Fix idea:** a per-user day start (time zone + rollover hour, e.g. sent by the browser) used by `Fsrs.ElapsedDays` and the daily counters alike.
 
+### Improve: small gaps
+- **Found:** 2026-11-29, word-improve reviews (`docs/decisions/word-improve.md`).
+- **Symptoms:**
+  - Without an AI key, the study card's **Improve** button still shows. It opens the edit form, which is then a plain edit.
+  - Leaving the queue (Done, or no word left) returns to `/words?incomplete=true` and drops any search or tag filter. The duplicate-warning link leaves queue mode.
+  - A translation holding only markup (`<br>`, `&nbsp;`) counts as filled for **Needs improving**. Such an imported word still lacks IPA and an example, so it is in the filter anyway.
+- **Fix ideas:** hide the study button unless `GET /api/lookup/status` says available. Carry the list's filters into queue mode (as a `returnUrl`), and keep `queue=incomplete` on the duplicate link.
+
 ## Follow-ups (improvements, not defects)
-- **Word form → Translate:** saving a word opened from a Translate card returns to `/words`, not back to Translate. A validated `returnTo` query param would do it.
+- **Word form → Translate:** saving a word opened from a Translate card returns to `/words`, not back to Translate. The word form now honours a checked `returnUrl` (used by the study card), so Translate only has to pass `returnUrl=/translate` from its Edit link and toast. The same card component's Edit link inside the word form must not pass it.
+- **Needs-improving cursor** (`GET /api/words/incomplete/next`) loads every incomplete id to find the next one. That is fine at about 1,000 words. A keyset query on (`CreatedAt`, `Id`) can replace it if dictionaries grow far beyond that.
+- **Speaker button elsewhere:** it is only in the word list and on the study card. Translate cards and the edit form could have it too.
 - **Two-stage translate** if real latency disappoints: return the plain translation first, then the cards.
 - **Translation history** (searchable list of past lookups): explicitly out of scope for Translate mode v1.
 - **EF Core `MultipleCollectionIncludeWarning`** in the API log on word queries: consider `AsSplitQuery()` where several collections are included.

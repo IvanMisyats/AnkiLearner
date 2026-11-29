@@ -64,28 +64,8 @@ public static partial class TranslateShaper
         if (source == OtherLanguage)
             return (new TranslateResult(source, kind, inputTranslations, []), null);
 
-        // 3. Clean the cards. The term becomes plain text. Dedupe on the exact normalized term,
-        //    not the match key, so homographs such as "gift" (married) and "en gift" (poison) both
-        //    survive. A repeated term is the same citation form: its senses join the first card's
-        //    meanings, even once the card cap is reached.
-        var cards = new List<TranslateCard>();
-        foreach (var card in raw.Cards)
-        {
-            var term = TermNormalizer.PlainText(card.Term ?? string.Empty);
-            if (term.Length == 0) continue; // empty, or nothing but HTML
-
-            var normalized = term.ToLowerInvariant();
-            var index = cards.FindIndex(c => c.Term.ToLowerInvariant() == normalized);
-            if (index >= 0)
-                cards[index] = cards[index] with
-                {
-                    Meanings = known.ToDictionary(
-                        k => k,
-                        k => CleanMeanings(cards[index].Meanings[k].Concat(card.Meanings?.GetValueOrDefault(k) ?? []))),
-                };
-            else if (cards.Count < MaxCards)
-                cards.Add(CleanCard(card, term, known));
-        }
+        // 3. Clean the cards.
+        var cards = CleanCards(raw.Cards, known, MaxCards);
 
         // 4. Sentence input: the user's own sentence is the best example (and memory hook).
         //    Input in a known language uses its learning-language translation, with the
@@ -126,6 +106,36 @@ public static partial class TranslateShaper
         }
 
         return (new TranslateResult(source, kind, inputTranslations, cards), wholeInput);
+    }
+
+    /// <summary>Cleans a provider's cards, for Translate and Improve (spec FR-T3, FR-W8). The term
+    /// becomes plain text; a card without one is dropped. Dedupe on the exact normalized term, not
+    /// the match key, so homographs such as "gift" (married) and "en gift" (poison) both survive.
+    /// A repeated term is the same citation form: its senses join the first card's meanings, even
+    /// once <paramref name="maxCards"/> is reached. Transcription, part of speech and gender are
+    /// clamped to their column limits; the HTML fields have none.</summary>
+    public static List<TranslateCard> CleanCards(
+        IEnumerable<TranslateCard> raw, IReadOnlyList<string> known, int maxCards)
+    {
+        var cards = new List<TranslateCard>();
+        foreach (var card in raw)
+        {
+            var term = TermNormalizer.PlainText(card.Term ?? string.Empty);
+            if (term.Length == 0) continue; // empty, or nothing but HTML
+
+            var normalized = term.ToLowerInvariant();
+            var index = cards.FindIndex(c => c.Term.ToLowerInvariant() == normalized);
+            if (index >= 0)
+                cards[index] = cards[index] with
+                {
+                    Meanings = known.ToDictionary(
+                        k => k,
+                        k => CleanMeanings(cards[index].Meanings[k].Concat(card.Meanings?.GetValueOrDefault(k) ?? []))),
+                };
+            else if (cards.Count < maxCards)
+                cards.Add(CleanCard(card, term, known));
+        }
+        return cards;
     }
 
     private static TranslateCard CleanCard(TranslateCard card, string term, IReadOnlyList<string> known) =>

@@ -8,6 +8,9 @@ import {
   ImportCommitResponse,
   ImportPreviewResponse,
   Language,
+  ImproveRequest,
+  ImproveResponse,
+  NextWordResponse,
   LookupStatusResponse,
   PagedResponse,
   ReviewGrade,
@@ -29,10 +32,18 @@ import {
 export class WordsApi {
   private readonly http = inject(HttpClient);
 
-  list(options: { search?: string; tag?: string; page?: number; pageSize?: number }): Observable<PagedResponse<WordDto>> {
+  list(options: {
+    search?: string;
+    tag?: string;
+    /** Only words that need improving: no IPA, no example, or a known language missing. */
+    incomplete?: boolean;
+    page?: number;
+    pageSize?: number;
+  }): Observable<PagedResponse<WordDto>> {
     let params = new HttpParams();
     if (options.search) params = params.set('search', options.search);
     if (options.tag) params = params.set('tag', options.tag);
+    if (options.incomplete) params = params.set('incomplete', true);
     if (options.page) params = params.set('page', options.page);
     if (options.pageSize) params = params.set('pageSize', options.pageSize);
     return this.http.get<PagedResponse<WordDto>>('/api/words', { params });
@@ -62,6 +73,13 @@ export class WordsApi {
   /** "Study again": makes the word due now in both directions; keeps its history. */
   relearn(id: string): Observable<void> {
     return this.http.post<void>(`/api/words/${id}/relearn`, null);
+  }
+
+  /** The next word that needs improving after `after`, in list order (wraps round), or null. */
+  nextIncomplete(after?: string): Observable<NextWordResponse> {
+    let params = new HttpParams();
+    if (after) params = params.set('after', after);
+    return this.http.get<NextWordResponse>('/api/words/incomplete/next', { params });
   }
 
   checkDuplicate(term: string, excludeId?: string): Observable<DuplicateCheckResponse> {
@@ -119,6 +137,11 @@ export class LookupApi {
 
   lookup(term: string): Observable<WordLookupResult> {
     return this.http.post<WordLookupResult>('/api/lookup', { term });
+  }
+
+  /** "Improve with AI" for an existing word: clean, complete entries; persists nothing. */
+  improve(request: ImproveRequest): Observable<ImproveResponse> {
+    return this.http.post<ImproveResponse>('/api/lookup/improve', request);
   }
 }
 

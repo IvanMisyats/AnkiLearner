@@ -24,6 +24,24 @@ public class TranslateShaperTests
         Dictionary<string, string>? exampleTranslations = null, string note = "") =>
         new(term, transcription, partOfSpeech, gender, meanings ?? [], example, exampleTranslations ?? [], note);
 
+    // ---------- CleanCards ----------
+
+    [Fact]
+    public void CleanCards_HonoursTheCap_AndStillMergesARepeatedTermPastIt()
+    {
+        var cards = TranslateShaper.CleanCards(
+            [
+                Card("sund", meanings: new() { ["en"] = ["healthy"] }),
+                Card("et sund", meanings: new() { ["en"] = ["strait"] }),
+                Card("sundhed"),
+                Card("SUND", meanings: new() { ["en"] = ["sound"] }),
+            ],
+            Known, maxCards: 2);
+
+        Assert.Equal(["sund", "et sund"], cards.Select(c => c.Term));
+        Assert.Equal(["healthy", "sound"], cards[0].Meanings["en"]);
+    }
+
     // ---------- CleanText ----------
 
     [Fact]

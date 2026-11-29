@@ -16,6 +16,17 @@ function card(overrides: Partial<TranslateCardDto> = {}): TranslateCardDto {
   };
 }
 
+describe('toSaveWordRequest tags', () => {
+  it('uses the given tags instead of "translated" (a word Improve split off)', () => {
+    const card = {
+      term: 'et sund', transcription: '', partOfSpeech: 'noun', gender: 'et',
+      meanings: { en: ['strait'] }, example: '', exampleTranslations: {}, note: '', existingWordId: null,
+    };
+    expect(toSaveWordRequest(card, ['en'], ['imported', 'deck']).tags).toEqual(['imported', 'deck']);
+    expect(toSaveWordRequest(card, ['en']).tags).toEqual(['translated']);
+  });
+});
+
 describe('toSaveWordRequest', () => {
   it('maps every field and tags the word "translated"', () => {
     expect(toSaveWordRequest(card(), ['en', 'uk'])).toEqual({
