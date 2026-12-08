@@ -48,7 +48,7 @@ hosted). Reuse the POC's **domain logic and research**, not its delivery mechani
 | 12 | Packaging | **Docker** (multi-container via compose) |
 | 13 | CI/CD + reverse proxy | Deferred in v1; since done: GitHub Actions → GHCR → VPS, host nginx + Cloudflare (ADR-0002) |
 | 14 | Anki progress | **Import scheduling state** from `.apkg` (map to SM-2 fields, then FSRS setup) **+ review history** (`revlog` → review log; "history only" re-upload) |
-| 15 | Study model | **Combined directions**: `TargetToKnown` shows all known-language translations together; per-language directions deferred |
+| 15 | Study model | **Combined directions**: `TargetToKnown` shows all known-language translations together; per-language directions deferred. **One SRS score per skill** (Recognise, Produce, In context): games are formats, not scores (ADR-0017) |
 | 16 | Auth scope | **Minimal v1**: register/login/logout + JWT/refresh; no email verification, no password-reset email |
 | 17 | Script access | **Personal access tokens** (`ankl_` prefix) as a second auth scheme; full-account scope, managed only by a password login. No scopes, no management UI. |
 
@@ -102,9 +102,11 @@ AnkiLearner/                  # repo root
 - **WordTranslation**: per known language `{ LanguageCode, Text (HTML), ExampleTranslation }`;
   unique per `(WordId, LanguageCode)`.
 - **Tag** (per user) ── M:N ── **Word** (via `WordTag`).
-- **SrsState**: FSRS memory (Stability, Difficulty) + schedule per `(WordId, Exercise)`; exercises
-  `TargetToKnown`, `KnownToTarget` (typing/anagram later). Studied directions share the word but
-  track progress independently. `EaseFactor`/`Repetitions` are legacy SM-2 inputs for FSRS setup.
+- **SrsState**: FSRS memory (Stability, Difficulty) + schedule per `(WordId, Exercise)`; one
+  exercise per skill: `TargetToKnown`, `KnownToTarget`, `InContext` (By ear later). Skills share the
+  word but track progress independently. `EaseFactor`/`Repetitions` are legacy SM-2 inputs for FSRS setup.
+- **ContextSentence**: AI-written fill-the-gap sentences for In context (≤ 3 per word);
+  `Word.ContextStatus` says whether a word has them.
 - **ReviewLogEntry** (table `ReviewLog`): append-only history, one row per grade / relearn / reset
   per direction, with the state before and after. `SrsState` is only the latest snapshot.
 
@@ -190,6 +192,16 @@ the browser's speech synthesis. Design record: `docs/decisions/word-improve.md` 
 **Sibling rule** (2026-11-29, merged; not yet deployed): a word already reviewed today in the other direction goes to the
 back of the new and review queues (deprioritised, not hidden; in-session repeats exempt), so the
 two directions don't serve the same words back to back. Spec §5.6, ADR-0016.
+
+**In context** (2026-12-08, merged; not yet deployed): a third skill per word,
+fill the gap in the Duolingo style. `ExerciseType` is now **one value per skill**: games are formats,
+not scores (ADR-0017). An AI-written learning-language sentence with a gap plus its translation;
+the user types the word in the right form and the app grades it (Good/Again; known forms are
+checked before a one-letter slip). Only for words stable in Produce (≥ 7 d). Sentences are written
+ahead by `POST /api/study/in-context/prepare` (Opus 5.5 at low effort via `Anthropic:SentenceModel`,
+quality over price; paced per user), never while
+serving a card. The test host has no AI by default. Spec §3.9; design record
+`docs/decisions/fill-the-gap.md`.
 
 ## How to run
 

@@ -186,9 +186,23 @@ export class StudyApi {
     return this.http.get<StudyNextResponse>('/api/study/next', { params });
   }
 
-  grade(wordId: string, exercise: ExerciseType, grade: ReviewGrade, tag?: string): Observable<StudyNextResponse> {
+  /** `sentenceId`: for In context, the sentence that was answered. */
+  grade(
+    wordId: string, exercise: ExerciseType, grade: ReviewGrade, tag?: string, sentenceId?: string,
+  ): Observable<StudyNextResponse> {
     let params = new HttpParams();
     if (tag) params = params.set('tag', tag);
-    return this.http.post<StudyNextResponse>('/api/study/grade', { wordId, exercise, grade }, { params });
+    return this.http.post<StudyNextResponse>(
+      '/api/study/grade', { wordId, exercise, grade, sentenceId: sentenceId ?? null }, { params });
+  }
+
+  /** Asks the server to write In context sentences for the next cards (in the background). */
+  prepareContext(): Observable<void> {
+    return this.http.post<void>('/api/study/in-context/prepare', null);
+  }
+
+  /** "Bad sentence": deletes one In context sentence. */
+  deleteSentence(id: string): Observable<void> {
+    return this.http.delete<void>(`/api/study/in-context/sentences/${id}`);
   }
 }

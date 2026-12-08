@@ -49,4 +49,14 @@ public interface IWordLookupProvider
         string targetLanguage,
         IReadOnlyList<string> knownLanguages,
         CancellationToken ct);
+
+    /// <summary>Writes fill-the-gap sentences for a few words (In context, spec §3.9): per word
+    /// its forms and up to three sentences, each translated into
+    /// <paramref name="translationLanguage"/>. The raw answer is shaped by
+    /// <see cref="ContextSentenceShaper"/> before use.</summary>
+    Task<List<RawContextWord>> GenerateContextSentencesAsync(
+        IReadOnlyList<ContextWordInput> words,
+        string targetLanguage,
+        string translationLanguage,
+        CancellationToken ct);
 }

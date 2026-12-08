@@ -48,6 +48,46 @@ describe('DashboardComponent', () => {
     expect(text).toContain('7');
   });
 
+  it('hides In context unless the server offers it', async () => {
+    const fixture = await render([
+      { exercise: 'TargetToKnown', due: 0, new: 0, reviewedToday: 0 },
+      { exercise: 'KnownToTarget', due: 0, new: 0, reviewedToday: 0 },
+    ]);
+
+    expect(fixture.componentInstance.directions().map((d) => d.exercise)).toEqual(['TargetToKnown', 'KnownToTarget']);
+    expect(fixture.nativeElement.textContent).not.toContain('in context');
+  });
+
+  it('shows In context when offered, and prepares its sentences, then refreshes the counts', async () => {
+    const fixture = TestBed.createComponent(DashboardComponent);
+    fixture.detectChanges();
+    http.expectOne((r) => r.url === '/api/study/counts').flush([
+      { exercise: 'TargetToKnown', due: 1, new: 0, reviewedToday: 0 },
+      { exercise: 'KnownToTarget', due: 0, new: 0, reviewedToday: 0 },
+      { exercise: 'InContext', due: 0, new: 0, reviewedToday: 0 },
+    ]);
+    http.expectOne('/api/tags').flush([]);
+    http.expectOne('/api/languages').flush([{ code: 'da', name: 'Danish' }]);
+    await new Promise((resolve) => setTimeout(resolve)); // let the counts promise finish
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Danish in context');
+    expect(fixture.nativeElement.textContent).toContain('Preparing sentences…');
+
+    http.expectOne('/api/study/in-context/prepare').flush(null);
+    await new Promise((resolve) => setTimeout(resolve));
+    http.expectOne((r) => r.url === '/api/study/counts').flush([
+      { exercise: 'TargetToKnown', due: 1, new: 0, reviewedToday: 0 },
+      { exercise: 'KnownToTarget', due: 0, new: 0, reviewedToday: 0 },
+      { exercise: 'InContext', due: 0, new: 4, reviewedToday: 0 },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve)); // let "preparing" end
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.totalFor('InContext')).toBe(4);
+    expect(fixture.nativeElement.textContent).toContain('Type the missing word');
+  });
+
   it('leaves Start disabled when only reviewed-today is non-zero', async () => {
     // Reviews already done are history — they must not make the direction look startable.
     const fixture = await render([

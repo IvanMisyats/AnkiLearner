@@ -8,11 +8,11 @@ using Microsoft.Extensions.Options;
 namespace AnkiLearner.Infrastructure.Lookup;
 
 /// <summary>
-/// Word lookup, Translate and Improve via the Claude API with structured outputs (spec FR-P2,
-/// §3.8, FR-W8). The prompts and JSON schemas are generalized to any target language and set of
-/// known languages; the lookup was ported from the DanishLearner POC's WordLookupService. All
-/// three share one card schema and one citation-form rule, so every way of adding or fixing a
-/// word saves it alike.
+/// Word lookup, Translate, Improve and In context sentences via the Claude API with structured
+/// outputs (spec FR-P2, §3.8, FR-W8, §3.9). The prompts and JSON schemas are generalized to any
+/// target language and set of known languages; the lookup was ported from the DanishLearner POC's
+/// WordLookupService. Lookup, Translate and Improve share one card schema and one citation-form
+/// rule, so every way of adding or fixing a word saves it alike.
 /// </summary>
 public class ClaudeLookupProvider : IWordLookupProvider
 {
@@ -65,11 +65,39 @@ public class ClaudeLookupProvider : IWordLookupProvider
         return ParseImproveResult(json, knownLanguages);
     }
 
+    public async Task<List<RawContextWord>> GenerateContextSentencesAsync(
+        IReadOnlyList<ContextWordInput> words, string targetLanguage, string translationLanguage, CancellationToken ct)
+    {
+        var json = await CreateAsync(
+            BuildContextSystemPrompt(targetLanguage, translationLanguage),
+            BuildContextSchema(),
+            BuildContextUserMessage(words),
+            ct,
+            // Its own model and effort: quality first, as learners take the sentences as correct.
+            model: _options.SentenceModel,
+            effort: _options.SentenceEffort,
+            // A batch of words with all their forms is the longest answer the app asks for, and
+            // nobody waits on it: higher ceilings cost nothing when they aren't used.
+            maxTokens: Math.Max(_options.MaxTokens, ContextMaxTokens),
+            timeoutSeconds: Math.Max(_options.TimeoutSeconds, ContextTimeoutSeconds));
+        return ParseContextResult(json);
+    }
+
+    /// <summary>Output ceiling for <see cref="GenerateContextSentencesAsync"/>, thinking included.
+    /// At 4096 a batch of four adjectives ran out once on Haiku; Opus at low effort uses ~1,100.</summary>
+    public const int ContextMaxTokens = 8192;
+
+    /// <summary>Time limit for <see cref="GenerateContextSentencesAsync"/>: it runs in the
+    /// background; a batch took 4–11 s on Opus and 6–22 s on Haiku (the first call also compiles
+    /// the schema).</summary>
+    public const int ContextTimeoutSeconds = 60;
+
     /// <summary>One structured-output call; returns the JSON text. The exceptions this class throws
     /// never contain the user's text or the model's output; an SDK exception may carry the API's
-    /// error body.</summary>
+    /// error body. Model, effort and ceilings default to the configured ones.</summary>
     private async Task<string> CreateAsync(
-        string system, Dictionary<string, JsonElement> schema, string userMessage, CancellationToken ct)
+        string system, Dictionary<string, JsonElement> schema, string userMessage, CancellationToken ct,
+        string? model = null, string? effort = null, int? maxTokens = null, int? timeoutSeconds = null)
     {
         if (_client is null)
             throw new InvalidOperationException("AI lookup is not configured (Anthropic:ApiKey is missing).");
@@ -77,13 +105,13 @@ public class ClaudeLookupProvider : IWordLookupProvider
         var response = await WithTimeoutAsync(
             token => _client.Messages.Create(new MessageCreateParams
             {
-                Model = _options.Model,
-                MaxTokens = _options.MaxTokens,
+                Model = model ?? _options.Model,
+                MaxTokens = maxTokens ?? _options.MaxTokens,
                 System = system,
-                OutputConfig = BuildOutputConfig(schema, _options.Effort),
+                OutputConfig = BuildOutputConfig(schema, effort ?? _options.Effort),
                 Messages = [new() { Role = Role.User, Content = userMessage }],
             }, cancellationToken: token),
-            TimeSpan.FromSeconds(Math.Max(1, _options.TimeoutSeconds)),
+            TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds ?? _options.TimeoutSeconds)),
             ct);
 
         EnsureCompleted(response.StopReason?.Raw(), response.Usage.OutputTokens);
@@ -96,7 +124,7 @@ public class ClaudeLookupProvider : IWordLookupProvider
             .FirstOrDefault();
 
         if (string.IsNullOrWhiteSpace(json))
-            throw new InvalidOperationException("The AI provider returned an empty response.");
+            throw new ProviderAnswerException("The AI provider returned an empty response.");
         return json;
     }
 
@@ -129,7 +157,7 @@ public class ClaudeLookupProvider : IWordLookupProvider
     public static void EnsureCompleted(string? stopReason, long outputTokens)
     {
         if (stopReason is "max_tokens" or "refusal")
-            throw new InvalidOperationException(
+            throw new ProviderAnswerException(
                 $"The AI provider stopped early (stop reason: {stopReason}, {outputTokens} output tokens).");
     }
 
@@ -253,6 +281,51 @@ public class ClaudeLookupProvider : IWordLookupProvider
             """;
     }
 
+    /// <summary>System prompt for In context sentences (spec §3.9). The words come as a JSON array
+    /// in the user turn (<see cref="BuildContextUserMessage"/>).</summary>
+    public static string BuildContextSystemPrompt(string targetLanguage, string translationLanguage)
+    {
+        var target = LanguageCatalog.DisplayName(targetLanguage);
+        var reads = LanguageCatalog.DisplayName(translationLanguage);
+        // Danish examples only where they are true.
+        var danish = targetLanguage == "da";
+        var formsExample = danish
+            ? """ (Danish: "en aftale" → aftale, aftalen, aftaler, aftalerne; "at vaske" → vaske, vasker, vaskede, vasket, vask, vaskes; "at gå" → gå, går, gik, gået; "stor" → stor, stort, store, større, størst, største)"""
+            : "";
+        var wordPartExample = danish ? """ (like "lyse-")""" : "";
+        var splitExample = danish ? """ (Danish: in "Hun tog sin bror med", the answer for "at tage med" is "tog")""" : "";
+
+        return $"""
+            You write fill-in-the-gap exercises in {target} for an intermediate learner who reads {reads}.
+            The user sends {target} words as a JSON array; each has a key, its term (citation form), part_of_speech, gender and meanings.
+            The learner sees one of your sentences with the word left out, plus your translation of the whole sentence, and types the missing word in the form the sentence needs.
+            For each word return:
+            - key: the word's key
+            - suitable: false only if the term is a whole sentence, a prefix, suffix or other word part{wordPartExample}, or not a real {target} word or expression; then forms and sentences are empty
+            - forms: every form of the word, lower case, without articles{formsExample}
+            - sentences: {ContextSentenceShaper.MaxSentences} different sentences. If the word inflects, each sentence uses a different form, preferably not the citation form, but only forms that are common for this word: never force a rare form (such as the plural of an abstract noun), reuse a common one instead
+            Each sentence:
+            - sentence: a natural, everyday, modern {target} sentence of 6-14 words that uses this word in the meaning given, never a different word that looks alike
+            - answer: the word exactly as it is written in the sentence, in the form the sentence needs: one word, or for a multi-word expression the words of it that stand together (at most {ContextSentenceShaper.MaxAnswerWords}). Never include an article that is not part of the expression. If the expression is split in the sentence, the answer is only its verb{splitExample}. The answer appears only once in the sentence.
+            - accepted: other answers that fit the gap equally well, such as another correct form; usually empty
+            - form: a short English label for the answer's form, such as "definite singular" or "past tense"
+            - translation: the whole sentence in natural {reads}
+            Write each sentence and its translation so that a learner who reads both can work out which word is missing and which form it takes.
+            Check every sentence before you answer: it is grammatical, with no word missing, and the answer is the correct form and spelling. Correct grammar and spelling matter more than variety.
+            """;
+    }
+
+    /// <summary>The user turn for In context: the words as a JSON array.</summary>
+    public static string BuildContextUserMessage(IReadOnlyList<ContextWordInput> words) =>
+        JsonSerializer.Serialize(words.Select(w => new Dictionary<string, object>
+        {
+            ["key"] = w.Key,
+            ["term"] = w.Term,
+            ["part_of_speech"] = w.PartOfSpeech,
+            ["gender"] = w.Gender,
+            ["meanings"] = w.Meanings,
+        }), PromptJson);
+
     // Keeps "ø" and Cyrillic readable (and cheaper in tokens) instead of \u escapes. The output
     // goes to the model, never into HTML.
     private static readonly JsonSerializerOptions PromptJson =
@@ -306,6 +379,35 @@ public class ClaudeLookupProvider : IWordLookupProvider
         ToSchema(ObjectSchema(new Dictionary<string, object>
         {
             ["cards"] = new { type = "array", items = CardSchema(knownLanguages, withNote: true) },
+        }));
+
+    /// <summary>JSON schema for In context sentences. Independent of the user, so it is compiled
+    /// once.</summary>
+    public static Dictionary<string, JsonElement> BuildContextSchema() =>
+        ToSchema(ObjectSchema(new Dictionary<string, object>
+        {
+            ["words"] = new
+            {
+                type = "array",
+                items = ObjectSchema(new Dictionary<string, object>
+                {
+                    ["key"] = new { type = "integer" },
+                    ["suitable"] = new { type = "boolean" },
+                    ["forms"] = new { type = "array", items = StringSchema },
+                    ["sentences"] = new
+                    {
+                        type = "array",
+                        items = ObjectSchema(new Dictionary<string, object>
+                        {
+                            ["sentence"] = StringSchema,
+                            ["answer"] = StringSchema,
+                            ["accepted"] = new { type = "array", items = StringSchema },
+                            ["form"] = StringSchema,
+                            ["translation"] = StringSchema,
+                        }),
+                    },
+                }),
+            },
         }));
 
     private static readonly object StringSchema = new { type = "string" };
@@ -391,6 +493,43 @@ public class ClaudeLookupProvider : IWordLookupProvider
         return ParseCards(RootObject(doc), knownLanguages);
     }
 
+    /// <summary>Maps the model's In context JSON. Entries without an integer key are dropped;
+    /// missing fields become empty. Shaping happens in <see cref="ContextSentenceShaper"/>.</summary>
+    public static List<RawContextWord> ParseContextResult(string json)
+    {
+        using var doc = ParseJson(json);
+        if (Property(RootObject(doc), "words") is not { ValueKind: JsonValueKind.Array } words) return [];
+
+        return words.EnumerateArray()
+            .Where(w => w.ValueKind == JsonValueKind.Object
+                && Property(w, "key") is { ValueKind: JsonValueKind.Number } key && key.TryGetInt32(out _))
+            .Select(w => new RawContextWord(
+                Property(w, "key").GetInt32(),
+                Property(w, "suitable").ValueKind == JsonValueKind.True,
+                GetStrings(w, "forms"),
+                Property(w, "sentences") is { ValueKind: JsonValueKind.Array } sentences
+                    ? sentences.EnumerateArray()
+                        .Where(s => s.ValueKind == JsonValueKind.Object)
+                        .Select(s => new RawContextSentence(
+                            GetString(s, "sentence"),
+                            GetString(s, "answer"),
+                            GetStrings(s, "accepted"),
+                            GetString(s, "form"),
+                            GetString(s, "translation")))
+                        .ToList()
+                    : []))
+            .ToList();
+    }
+
+    private static List<string> GetStrings(JsonElement element, string name) =>
+        Property(element, name) is { ValueKind: JsonValueKind.Array } list
+            ? list.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString() ?? string.Empty)
+                .Where(s => s.Length > 0)
+                .ToList()
+            : [];
+
     private static List<TranslateCard> ParseCards(JsonElement root, IReadOnlyList<string> knownLanguages) =>
         Property(root, "cards") is { ValueKind: JsonValueKind.Array } list
             ? list.EnumerateArray()
@@ -433,14 +572,14 @@ public class ClaudeLookupProvider : IWordLookupProvider
         }
         catch (JsonException)
         {
-            throw new InvalidOperationException("The provider returned malformed JSON.");
+            throw new ProviderAnswerException("The provider returned malformed JSON.");
         }
     }
 
     private static JsonElement RootObject(JsonDocument doc) =>
         doc.RootElement.ValueKind == JsonValueKind.Object
             ? doc.RootElement
-            : throw new InvalidOperationException("The AI provider returned JSON that is not an object.");
+            : throw new ProviderAnswerException("The AI provider returned JSON that is not an object.");
 
     /// <summary>The named property, or an Undefined element when absent or not an object.</summary>
     private static JsonElement Property(JsonElement element, string name) =>

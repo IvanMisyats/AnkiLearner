@@ -50,6 +50,24 @@
 - **Fix ideas:** hide the study button unless `GET /api/lookup/status` says available. Carry the list's filters into queue mode (as a `returnUrl`), and keep `queue=incomplete` on the duplicate link.
 
 ## Follow-ups (improvements, not defects)
+- **"By ear" skill track (listening):** postponed 2026-12-08 while In context is built (design
+  record `docs/decisions/fill-the-gap.md`). A fourth score per word, next to Recognise, Produce and
+  In context. The app plays the word, or later a whole sentence, and the user gives the meaning or
+  types what they heard.
+  - **Why:** the meaning-from-text directions never train hearing a word. In languages whose
+    spelling is far from the sound, like Danish, listening is a separate skill.
+  - **What it can reuse:** the speech service and speaker button (browser voices, no server or cost),
+    the In context sentences, and the typed-answer check.
+  - **Open questions:**
+    - Quality of the device voices, measured on a phone first. Server TTS would be the fallback if
+      they disappoint.
+    - What to do on a device with no voice for the language: hide the track.
+    - Whether to grade meaning or spelling.
+- **Typed answers for meaning → word (Produce):** an optional mode that reuses the typed input and
+  answer check built for In context. For memory, typing is about as good as recalling silently (a
+  meta-analysis found only a small edge for typing), so the gain is honest grading and exact
+  spelling. It also makes every card slower on a phone, so reveal
+  and self-grade stays the default.
 - **Word form → Translate:** saving a word opened from a Translate card returns to `/words`, not back to Translate. The word form now honours a checked `returnUrl` (used by the study card), so Translate only has to pass `returnUrl=/translate` from its Edit link and toast. The same card component's Edit link inside the word form must not pass it.
 - **Needs-improving cursor** (`GET /api/words/incomplete/next`) loads every incomplete id to find the next one. That is fine at about 1,000 words. A keyset query on (`CreatedAt`, `Id`) can replace it if dictionaries grow far beyond that.
 - **Speaker button elsewhere:** it is only in the word list and on the study card. Translate cards and the edit form could have it too.

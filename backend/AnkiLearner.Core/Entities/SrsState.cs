@@ -1,15 +1,21 @@
 namespace AnkiLearner.Core.Entities;
 
-/// <summary>Study direction/mode. Each type tracks its own SRS progress per word (spec §4.1).</summary>
+/// <summary>
+/// A skill trained per word; each tracks its own SRS progress (spec §4.1). One value per
+/// **skill**, not per game: a game (anagram, crossword, typing) is a way to show a card of a
+/// skill, never a score of its own (ADR-0017).
+/// </summary>
 public enum ExerciseType
 {
-    /// <summary>Prompt: target term → recall the known-language translations.</summary>
+    /// <summary>Recognise. Prompt: target term → recall the known-language translations.</summary>
     TargetToKnown,
 
-    /// <summary>Prompt: known-language translations → recall the target term.</summary>
+    /// <summary>Produce. Prompt: known-language translations → recall the target term.</summary>
     KnownToTarget,
 
-    // Future game exercises (spec §10): Typing, Anagram, Crossword.
+    /// <summary>In context: a target-language sentence with a gap plus its translation → type the
+    /// word in the form the sentence needs. Only for words already stable in Produce.</summary>
+    InContext,
 }
 
 /// <summary>

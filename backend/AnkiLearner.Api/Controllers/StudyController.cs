@@ -18,7 +18,8 @@ public class StudyController(
     AppDbContext db,
     ICurrentUser currentUser,
     SettingsService settingsService,
-    FsrsInitializer fsrsInitializer) : ControllerBase
+    FsrsInitializer fsrsInitializer,
+    IWordLookupProvider provider) : ControllerBase
 {
     /// <summary>Serve "Again" cards up to this many minutes early when nothing else is left (FR-R9).</summary>
     private const int LearnAheadMinutes = 20;
@@ -29,8 +30,15 @@ public class StudyController(
         var scope = await ScopeAsync(tag, ct);
         var now = DateTime.UtcNow;
 
+        // In context needs AI sentences: offered when the AI is configured, or when the user
+        // already has In context cards (their stored sentences still work without it).
+        var exercises = new List<ExerciseType> { ExerciseType.TargetToKnown, ExerciseType.KnownToTarget };
+        if (provider.IsAvailable || await db.SrsStates.AnyAsync(s =>
+                s.Exercise == ExerciseType.InContext && scope.AllWords.Any(w => w.Id == s.WordId), ct))
+            exercises.Add(ExerciseType.InContext);
+
         var counts = new List<StudyCountsDto>();
-        foreach (var exercise in new[] { ExerciseType.TargetToKnown, ExerciseType.KnownToTarget })
+        foreach (var exercise in exercises)
         {
             var due = await DueStates(scope.Words, exercise, now).CountAsync(ct);
             var newCount = await NewWords(scope.Words, exercise).CountAsync(ct);
@@ -46,6 +54,9 @@ public class StudyController(
     public async Task<ActionResult<StudyNextResponse>> Next(
         [FromQuery] ExerciseType exercise, [FromQuery] string? tag, CancellationToken ct)
     {
+        // The binder accepts any number for an enum.
+        if (!Enum.IsDefined(exercise))
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Unknown exercise.");
         var scope = await ScopeAsync(tag, ct);
         return await BuildNextAsync(scope, exercise, ct);
     }
@@ -71,6 +82,12 @@ public class StudyController(
 
         var state = await db.SrsStates.FirstOrDefaultAsync(
             s => s.WordId == word.Id && s.Exercise == request.Exercise, ct);
+        // An In context card starts only where next would serve one: a word stable in Produce,
+        // with sentences (spec §3.9).
+        if (state is null && request.Exercise == ExerciseType.InContext
+            && !await NewWords(db.Words.Where(w => w.Id == word.Id), ExerciseType.InContext).AnyAsync(ct))
+            return Problem(statusCode: StatusCodes.Status400BadRequest,
+                title: "This word is not ready for In context.");
         var card = state is null ? null : await fsrsInitializer.CurrentMemoryAsync(state, p, ct);
         var before = state is null ? null : SrsSnapshot.Of(state).WithMemory(card);
         // A lapse = forgetting a card that had a day interval (not a new card, not a repeat).
@@ -105,6 +122,13 @@ public class StudyController(
                 title: "This card was just updated elsewhere. Try again.");
         }
 
+        // The answered sentence goes to the back of the word's rotation. A statement of its own:
+        // a sentence deleted meanwhile (Bad sentence, an edit) is simply not updated.
+        if (request.Exercise == ExerciseType.InContext && request.SentenceId is { } sentenceId)
+            await db.ContextSentences
+                .Where(s => s.Id == sentenceId && s.WordId == word.Id)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.LastShownAt, now), ct);
+
         var nextScope = await ScopeAsync(tag, ct);
         return await BuildNextAsync(nextScope, request.Exercise, ct);
     }
@@ -134,7 +158,7 @@ public class StudyController(
     // picked first among words not reviewed today in another direction (sibling rule). ---
 
     private async Task<StudyNextResponse> BuildNextAsync(
-        StudyScope scope, ExerciseType exercise, CancellationToken ct)
+        StudyScope scope, ExerciseType exercise, CancellationToken ct, int retries = 2)
     {
         var now = DateTime.UtcNow;
         var p = scope.Settings.SchedulerParameters();
@@ -195,7 +219,36 @@ public class StudyController(
         // that "Study again" made due).
         var isNew = card is null;
 
-        return new StudyNextResponse(BuildCard(word, exercise, scope.Settings, card, isNew, now), remaining);
+        ContextSentence? sentence = null;
+        if (exercise == ExerciseType.InContext)
+        {
+            // The least recently answered sentence; never-answered ones first (Postgres would
+            // sort nulls last).
+            sentence = await db.ContextSentences.AsNoTracking()
+                .Where(s => s.WordId == word.Id)
+                .OrderBy(s => s.LastShownAt != null)
+                .ThenBy(s => s.LastShownAt)
+                .ThenBy(s => s.CreatedAt)
+                .ThenBy(s => s.Id)
+                .FirstOrDefaultAsync(ct);
+            // Ready but no sentence left (a race with Bad sentence or an edit): send the word back
+            // for new sentences, so it drops out of the pick, and pick again.
+            if (sentence is null)
+            {
+                await db.Words
+                    .Where(w => w.Id == word.Id && !w.ContextSentences.Any())
+                    .ExecuteUpdateAsync(u => u
+                        .SetProperty(w => w.ContextStatus, ContextStatus.None)
+                        .SetProperty(w => w.ContextAttempts, 0)
+                        .SetProperty(w => w.ContextForms, new List<string>()), ct);
+                return retries > 0
+                    ? await BuildNextAsync(scope, exercise, ct, retries - 1)
+                    : new StudyNextResponse(null, remaining);
+            }
+        }
+
+        return new StudyNextResponse(
+            BuildCard(word, exercise, scope.Settings, card, isNew, now, sentence), remaining);
     }
 
     private sealed record DueCard(Guid WordId, double? Stability, DateTime? LastReviewed, int IntervalDays, DateTime Due);
@@ -238,26 +291,28 @@ public class StudyController(
     }
 
     private IQueryable<SrsState> DueStates(IQueryable<Word> words, ExerciseType exercise, DateTime now) =>
-        db.SrsStates.Where(s => s.Exercise == exercise && s.Due <= now && words.Any(w => w.Id == s.WordId));
+        ServableStates(words, exercise).Where(s => s.Due <= now);
 
     private IQueryable<SrsState> LearnAheadStates(IQueryable<Word> words, ExerciseType exercise, DateTime now) =>
+        ServableStates(words, exercise).Where(s => s.Due > now && s.Due <= now.AddMinutes(LearnAheadMinutes));
+
+    /// <summary>The exercise's cards in scope. An In context card is served only while its word
+    /// has sentences: after an edit threw them away, it waits for preparation to refill them.</summary>
+    private IQueryable<SrsState> ServableStates(IQueryable<Word> words, ExerciseType exercise) =>
         db.SrsStates.Where(s => s.Exercise == exercise
-            && s.Due > now && s.Due <= now.AddMinutes(LearnAheadMinutes)
-            && words.Any(w => w.Id == s.WordId));
+            && words.Any(w => w.Id == s.WordId)
+            && (exercise != ExerciseType.InContext || s.Word.ContextStatus == ContextStatus.Ready));
 
+    /// <summary>Words with no card yet for the exercise. For In context, only words stable in
+    /// Produce that have sentences (spec §3.9), so counts, remaining and next agree.</summary>
     private static IQueryable<Word> NewWords(IQueryable<Word> words, ExerciseType exercise) =>
-        words.Where(w => !w.SrsStates.Any(s => s.Exercise == exercise));
+        exercise == ExerciseType.InContext
+            ? StudyQueries.InContextCandidates(words).Where(w => w.ContextStatus == ContextStatus.Ready)
+            : words.Where(w => !w.SrsStates.Any(s => s.Exercise == exercise));
 
-    /// <summary>How many new cards may still be introduced today (UTC day, per exercise).</summary>
-    private async Task<int> NewAllowanceAsync(
-        IQueryable<Word> words, ExerciseType exercise, int dailyLimit, DateTime now, CancellationToken ct)
-    {
-        if (dailyLimit <= 0) return int.MaxValue; // 0 = unlimited
-        var todayUtc = now.Date;
-        var introducedToday = await db.SrsStates.CountAsync(s =>
-            s.Exercise == exercise && s.CreatedAt >= todayUtc && words.Any(w => w.Id == s.WordId), ct);
-        return Math.Max(0, dailyLimit - introducedToday);
-    }
+    private Task<int> NewAllowanceAsync(
+        IQueryable<Word> words, ExerciseType exercise, int dailyLimit, DateTime now, CancellationToken ct) =>
+        StudyQueries.NewAllowanceAsync(db, words, exercise, dailyLimit, now, ct);
 
     /// <summary>Distinct words reviewed today (UTC day, per exercise). Only the latest review is
     /// kept per state, so several presses on the same word count once, and resetting or deleting a
@@ -282,12 +337,32 @@ public class StudyController(
     // --- card projection (spec FR-R2: combined known-language sides) ---
 
     private static StudyCardDto BuildCard(
-        Word word, ExerciseType exercise, UserSettings settings, FsrsCard? card, bool isNew, DateTime now)
+        Word word, ExerciseType exercise, UserSettings settings, FsrsCard? card, bool isNew, DateTime now,
+        ContextSentence? sentence = null)
     {
         var translationsHtml = TranslationsHtml(word, settings.KnownLanguages);
-        var (prompt, answer) = exercise == ExerciseType.TargetToKnown
-            ? (word.Term, translationsHtml)
-            : (translationsHtml, word.Term);
+        ContextCardDto? context = null;
+        string prompt, answer;
+        switch (exercise)
+        {
+            case ExerciseType.TargetToKnown:
+                (prompt, answer) = (word.Term, translationsHtml);
+                break;
+            case ExerciseType.KnownToTarget:
+                (prompt, answer) = (translationsHtml, word.Term);
+                break;
+            case ExerciseType.InContext: // the sentence's translation is the cue, the word the answer
+                var s = sentence ?? throw new InvalidOperationException("An In context card needs a sentence.");
+                var gapEnd = Math.Min(s.GapStart + s.Answer.Length, s.Sentence.Length);
+                context = new ContextCardDto(
+                    s.Id, s.Sentence[..s.GapStart], s.Answer, s.Sentence[gapEnd..],
+                    s.Accepted, word.ContextForms, s.Form, s.Translation);
+                // Plain text into an HTML field: escaped, like everything that reaches innerHTML.
+                (prompt, answer) = (System.Net.WebUtility.HtmlEncode(s.Translation), word.Term);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(exercise), exercise, "No card layout for this exercise.");
+        }
 
         // Each hint is exactly what that grade would schedule (same fuzz seed as Grade).
         var p = settings.SchedulerParameters();
@@ -303,7 +378,7 @@ public class StudyController(
         var intervals = new StudyIntervalsDto(
             Hint(ReviewGrade.Again), Hint(ReviewGrade.Hard), Hint(ReviewGrade.Good), Hint(ReviewGrade.Easy));
 
-        return new StudyCardDto(WordMapper.ToDto(word), prompt, answer, isNew, intervals);
+        return new StudyCardDto(WordMapper.ToDto(word), prompt, answer, isNew, intervals, context);
     }
 
     /// <summary>All known-language translations combined, in the user's language order.</summary>

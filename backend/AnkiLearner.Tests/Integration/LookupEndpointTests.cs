@@ -83,6 +83,37 @@ public class FakeLookupProvider(bool available, bool throws = false) : IWordLook
             $"Example with {term}.",
             knownLanguages.ToDictionary(c => c, c => $"translation-{c}")));
     }
+
+    /// <summary>Builds the raw In context answer from the words. Defaults to two sentences per
+    /// word that use the plain term itself as the answer ("Vi taler om {term} i dag.").</summary>
+    public Func<IReadOnlyList<ContextWordInput>, List<RawContextWord>> OnGenerateContext { get; set; } = words =>
+        words.Select(w => new RawContextWord(
+            w.Key,
+            true,
+            [w.Term + "s"],
+            [
+                new RawContextSentence($"Vi taler om {w.Term} i dag.", w.Term, [], "base form", $"We talk about {w.Term} today."),
+                new RawContextSentence($"Hun kan godt lide {w.Term}.", w.Term, [], "base form", $"She likes {w.Term}."),
+            ])).ToList();
+
+    /// <summary>Every GenerateContextSentencesAsync call's words, in order.</summary>
+    public List<IReadOnlyList<ContextWordInput>> ContextCalls { get; } = [];
+
+    /// <summary>When set, GenerateContextSentencesAsync throws what this returns, e.g. a
+    /// <see cref="ProviderAnswerException"/> (an unusable answer) or a TimeoutException (an outage).</summary>
+    public Func<Exception>? ContextFailure { get; set; }
+
+    /// <summary>An unusable answer: it counts against the words.</summary>
+    public static Exception UnusableAnswer() => new ProviderAnswerException("Simulated unusable answer.");
+
+    public Task<List<RawContextWord>> GenerateContextSentencesAsync(
+        IReadOnlyList<ContextWordInput> words, string targetLanguage, string translationLanguage, CancellationToken ct)
+    {
+        lock (ContextCalls) ContextCalls.Add(words);
+        if (throws) throw new InvalidOperationException("Simulated provider failure.");
+        if (ContextFailure is not null) throw ContextFailure();
+        return Task.FromResult(OnGenerateContext(words));
+    }
 }
 
 public class LookupEndpointTests(ApiFactory factory) : IClassFixture<ApiFactory>

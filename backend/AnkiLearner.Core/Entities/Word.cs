@@ -41,7 +41,34 @@ public class Word
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 
+    /// <summary>Whether the In context exercise has sentences for this word (spec §3.9).</summary>
+    public ContextStatus ContextStatus { get; set; } = ContextStatus.None;
+
+    /// <summary>Failed sentence generations since the last success; at
+    /// <see cref="ContextSentenceShaper.MaxAttempts"/> the word becomes <see cref="ContextStatus.Unsuitable"/>.</summary>
+    public int ContextAttempts { get; set; }
+
+    /// <summary>Every form of the word, lower case (the term with and without its particle, the
+    /// inflections). In context grades a typed known form that isn't the sentence's answer as a
+    /// wrong form instead of a typo.</summary>
+    public List<string> ContextForms { get; set; } = [];
+
     public List<WordTranslation> Translations { get; set; } = [];
     public List<WordTag> WordTags { get; set; } = [];
     public List<SrsState> SrsStates { get; set; } = [];
+    public List<ContextSentence> ContextSentences { get; set; } = [];
+}
+
+/// <summary>State of a word's In context sentences.</summary>
+public enum ContextStatus
+{
+    /// <summary>No sentences: never generated, or thrown away after an edit.</summary>
+    None,
+
+    /// <summary>Has at least one sentence.</summary>
+    Ready,
+
+    /// <summary>Never offered in context: the term is a whole sentence or not a real word, or
+    /// generation kept failing.</summary>
+    Unsuitable,
 }

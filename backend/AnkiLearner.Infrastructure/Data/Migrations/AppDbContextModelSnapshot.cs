@@ -23,6 +23,55 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("AnkiLearner.Core.Entities.ContextSentence", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<List<string>>("Accepted")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<string>("Answer")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Form")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<int>("GapStart")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("LastShownAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Sentence")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("Translation")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<Guid>("WordId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WordId");
+
+                    b.ToTable("ContextSentences");
+                });
+
             modelBuilder.Entity("AnkiLearner.Core.Entities.ReviewLogEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -227,6 +276,18 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<int>("ContextAttempts")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<List<string>>("ContextForms")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<string>("ContextStatus")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -590,6 +651,17 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("AnkiLearner.Core.Entities.ContextSentence", b =>
+                {
+                    b.HasOne("AnkiLearner.Core.Entities.Word", "Word")
+                        .WithMany("ContextSentences")
+                        .HasForeignKey("WordId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Word");
+                });
+
             modelBuilder.Entity("AnkiLearner.Core.Entities.ReviewLogEntry", b =>
                 {
                     b.HasOne("AnkiLearner.Core.Entities.Word", "Word")
@@ -745,6 +817,8 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
 
             modelBuilder.Entity("AnkiLearner.Core.Entities.Word", b =>
                 {
+                    b.Navigation("ContextSentences");
+
                     b.Navigation("SrsStates");
 
                     b.Navigation("Translations");

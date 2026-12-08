@@ -256,13 +256,18 @@ The add-word form is always usable manually; AI lookup pre-fills it.
 
 - **FR-R1** The study screen (`/study`) shows, per direction, counts of **due** and **new** cards plus
   the number of words **reviewed today** (optionally filtered by tag), like the POC's exercise
-  picker. "Today" is the **UTC day**, the same boundary FR-R7 uses. The counter reads each card's
+  picker. A third card, **In context** (§3.9), appears when the server offers it. "Today" is the **UTC day**, the same boundary FR-R7 uses. The counter reads each card's
   latest review (`SrsState.LastReviewed`), not the review log (FR-R11), so repeat presses on one
   word count once and FR-D8 removes it from the total.
 - **FR-R2** The user picks a **direction**:
   - `TargetToKnown` — prompt = target term; answer reveals all known-language translations.
   - `KnownToTarget` — prompt = primary known-language translation(s); answer reveals the target
     term (+ transcription, example).
+  - `InContext` — a typed fill-the-gap exercise with its own screen (§3.9).
+
+  Each exercise is one **skill** with its own SRS score per word: Recognise (`TargetToKnown`),
+  Produce (`KnownToTarget`), In context. A game (anagram, crossword, typing) would be a way to
+  show a skill's card, never a score of its own (ADR-0017).
 - **FR-R3** The review flow is AnkiDroid-style: show prompt → **"Show answer"** → reveal →
   four grade buttons **Again / Hard / Good / Easy**, each annotated with the resulting interval.
 - **FR-R4** Grading applies **FSRS** (§5) to that `(word, exercise)` SRS state and advances to the
@@ -381,6 +386,78 @@ live in the pure `TranslateShaper` (Core), because the AI output is untrusted.
 - **FR-T8 Limits and failures.** Translate shares the per-user `lookup` rate limit with FR-W2 (one
   AI budget; 429 when exceeded). Not configured ⇒ 503; provider failure (FR-P4) ⇒ 502.
 
+### 3.9 In context (fill the gap)
+
+A typed exercise in the Duolingo style, and the third skill per word. Design record:
+`docs/decisions/fill-the-gap.md`.
+
+- **FR-C1 The card.** A learning-language sentence with one gap, plus the whole sentence
+  translated into the user's first known language. The user types the missing word in the form
+  the sentence needs ("Vi overholdt ___ til sidst." / "We kept the agreement in the end." →
+  "aftalen"). **Hint** shows the word's citation form; **I don't know** checks an empty answer.
+- **FR-C2 The app grades** (client-side, pure function), comparing with Unicode normalization,
+  case, extra spaces and surrounding punctuation ignored:
+  - the answer, or an accepted alternative: **correct**;
+  - another known form of the word: **wrong form**;
+  - one edit away (insert, delete, replace, swap) from an answer of 4+ letters, but not a known
+    form: **almost**;
+  - anything else, or empty: **wrong**.
+
+  Known forms are checked before "almost", because Danish forms are often one letter apart.
+  Correct or almost grades **Good**; wrong, wrong form, or anything after Hint grades **Again**.
+  **Count as correct** overrides a typed answer judged wrong or a wrong form (not one that missed
+  only because of Hint). Enter on an empty box does nothing. There are no Hard/Easy buttons.
+- **FR-C3 After the check** the card shows:
+  - the whole sentence with the answer highlighted;
+  - what was typed;
+  - the citation form and the form label ("en aftale · definite singular");
+  - the translation.
+
+  The sentence is read aloud (browser speech, FR-D10) with an auto-play toggle remembered per
+  device, and a "say it aloud" nudge. **Next** shows the interval. **Bad sentence** deletes the
+  sentence without grading, and the card comes back with another one. Enter checks, then Enter
+  goes on. One input stays focused across cards.
+- **FR-C4 Which words.** A new In context card needs **all** of these:
+  - the word is stable in Produce: `KnownToTarget` stability ≥ 7 days, or interval ≥ 7 days for
+    a state without FSRS memory yet;
+  - the word has sentences (`ContextStatus = Ready`);
+  - the word has no In context card yet.
+
+  The daily new limit (FR-R7) applies, as for the other skills. A due card is served only while
+  its word has sentences. Counts, `remaining` and `next` use the same filters. The sibling rule
+  (FR-R4) covers all three skills.
+- **FR-C5 Sentences are written ahead, never while serving a card.**
+  - **When:** `POST /api/study/in-context/prepare` runs on dashboard load and after each card;
+    nothing waits on it.
+  - **What one run does:** at most **one** AI call, for up to 4 words. It refills words that
+    already have an In context card but lost their sentences first, then writes for new candidates
+    (newest first) while fewer than min(today's new allowance, 10) are ready.
+  - **The AI's answer per word:** up to 3 sentences, each using a different common form, with
+    the answer as written in the sentence, accepted alternatives, a form label and a translation,
+    plus the word's forms.
+  - **The shaper** (`ContextSentenceShaper`) cleans the untrusted output to plain text and keeps
+    a sentence only when its answer occurs in it exactly once, as whole words. The word's forms
+    always include the term with and without its article or infinitive marker.
+  - **Model:** its own, `Anthropic:SentenceModel` / `Anthropic:SentenceEffort`, by default
+    `claude-opus-5-5` at `low`. The sentences are taken as correct and are written once per word,
+    so quality comes before price. This call has its own ceilings of 8192 output tokens and 60 s.
+- **FR-C6 Pacing and failures.**
+  - Preparation runs once at a time per user, with AI calls at least 10 s apart. A failed call
+    (an outage, a timeout, a bad key) pauses that user's preparation for 10 minutes.
+  - **An unusable answer** (truncated, refused or malformed) costs each word in the call an
+    attempt; failed words are then retried one at a time. A word the answer leaves out, or that
+    has no valid sentence, costs that word an attempt.
+  - **After 3 attempts**, or when the AI says the word can't be practised (a whole sentence, a
+    word part, not a real word), it becomes `Unsuitable`. It is never offered, and an existing In
+    context card is removed, with a `Reset` row in the log.
+  - **An outage, timeout or bad key** costs no attempt.
+  - **Without an AI key:** In context is offered only to a user who already has In context cards.
+- **FR-C7 Edits.** Changing a word's term (ignoring its article or infinitive marker), gender or
+  part of speech (both case-insensitive) deletes its sentences and sends it back for new ones. The
+  progress is kept, and the card waits until it is refilled. A changed translation keeps them, and
+  Bad sentence removes a sentence that no longer fits. Relearn (FR-D8) never creates an In context
+  card; it only resets one that exists. Reset removes it with the others.
+
 ---
 
 ## 4. Data model
@@ -417,7 +494,23 @@ FK (directly or transitively) and are filtered by it. Timestamps in UTC.
 | Example | text? (HTML) | example sentence in target language |
 | Notes | text? (HTML) | |
 | CreatedAt / UpdatedAt | timestamptz | |
-| (nav) Translations, Tags, SrsStates | | |
+| ContextStatus | text | In context sentences (§3.9): `None` (needs them), `Ready`, `Unsuitable` |
+| ContextAttempts | int | failed generations since the last success; 3 ⇒ `Unsuitable` |
+| ContextForms | text[] | every form of the word, lower case, for the wrong-form check |
+| (nav) Translations, Tags, SrsStates, ContextSentences | | |
+
+**ContextSentence** (In context, §3.9; plain text, never HTML)
+| field | type | notes |
+|---|---|---|
+| Id | GUID PK | |
+| WordId | GUID FK | cascade delete |
+| Sentence | text | the whole sentence, answer included |
+| Answer / GapStart | text / int | the gap as written, and where it starts |
+| Accepted | text[] | other answers that fit as well |
+| Form | text | English label of the answer's form |
+| Translation | text | the sentence in the user's first known language: the cue |
+| LastShownAt | timestamptz? | rotation: the least recently answered sentence is served first |
+| CreatedAt | timestamptz | |
 
 **WordTranslation**
 | field | type | notes |
@@ -443,7 +536,7 @@ FK (directly or transitively) and are filtered by it. Timestamps in UTC.
 |---|---|---|
 | Id | GUID PK | |
 | WordId | GUID FK | cascade delete |
-| Exercise | text | enum stored as string: `TargetToKnown`, `KnownToTarget`, (later `Typing`,`Anagram`) |
+| Exercise | text | enum stored as string, one per skill: `TargetToKnown`, `KnownToTarget`, `InContext` |
 | Due | timestamptz | next review |
 | IntervalDays | int | current interval (0 = in-session repeat: Again or a new card's learning step) |
 | Stability / Difficulty | double? | FSRS memory; null = new or not set up yet (§5.4) |
@@ -596,6 +689,14 @@ review would inflate the recall FSRS learns from.
 - In-session repeats (step 1, Study again included) and learn-ahead are exempt: they are
   time-sensitive, and Study again makes both directions due on purpose.
 
+**In context** follows the same order. Its new words and due cards are filtered first (FR-C4):
+- **new:** stable in Produce, with sentences;
+- **due:** with sentences.
+
+Its sibling rule counts the other two skills. The sentence shown is the word's least recently
+answered one, never-answered ones first. A word marked Ready with no sentence left is sent back for
+new sentences, and the pick runs again.
+
 ---
 
 ## 6. API surface (REST, all under `/api`, JSON)
@@ -644,9 +745,16 @@ Auth via `Authorization: Bearer <jwt>` except register/login/refresh. All list e
   FR-W8)
 
 **Study**
-- `GET  /api/study/counts?tag=` → per-exercise `{ due, new, reviewedToday }`
-- `GET  /api/study/next?exercise=&tag=` → `{ word, prompt, answerHidden, intervals{Again,Hard,Good,Easy}, remaining }`
-- `POST /api/study/grade` `{ wordId, exercise, grade }` → applies FSRS, returns next card (400 for an unknown grade, 409 on a concurrent update)
+- `GET  /api/study/counts?tag=` → per-exercise `{ due, new, reviewedToday }`; `InContext` is
+  listed only with an AI key or existing In context cards (FR-C6)
+- `GET  /api/study/next?exercise=&tag=` → `{ word, prompt, answerHidden, intervals{Again,Hard,Good,Easy}, remaining }`;
+  an In context card adds `context { sentenceId, before, answer, after, accepted, forms, form, translation }`
+  and its prompt is the escaped translation
+- `POST /api/study/grade` `{ wordId, exercise, grade, sentenceId? }` → applies FSRS, returns next card
+  (400 for an unknown grade, or for starting an In context card where `next` would not serve one;
+  409 on a concurrent update). `sentenceId` moves that In context sentence to the back of the rotation.
+- `POST /api/study/in-context/prepare` → 204; writes sentences for the next In context cards (FR-C5)
+- `DELETE /api/study/in-context/sentences/{id}` → 204 / 404; Bad sentence (FR-C3)
 
 **Import**
 - `POST /api/import/apkg` (multipart file) → preview `{ importId, total, new, duplicates, withProgress, existingWithHistory, skipped[] }`
@@ -782,6 +890,8 @@ All endpoints validate input and return RFC-7807 problem responses on error.
 | `Anthropic:ApiKey` (`ANTHROPIC_API_KEY`) | AI lookup + translate key | optional; absent ⇒ AI disabled |
 | `Anthropic:Model` | lookup + translate model | `claude-haiku-5-5` |
 | `Anthropic:Effort` | thinking depth; `default` ⇒ not sent | `low` |
+| `Anthropic:SentenceModel` | In context sentence model (FR-C5) | `claude-opus-5-5` |
+| `Anthropic:SentenceEffort` | its thinking depth | `low` |
 | `Anthropic:MaxTokens` | output cap per AI call, thinking included (only a ceiling) | `4096` |
 | `Anthropic:TimeoutSeconds` | total time limit per AI call, retries included | `30` |
 | `Jwt:Issuer/Audience/SigningKey` | token signing | required (generate per instance) |
@@ -792,8 +902,12 @@ All endpoints validate input and return RFC-7807 problem responses on error.
 
 ## 10. Future features (design-around, not built in v1)
 
-- **Word assembler** and **crossword** — new `Exercise` enum values + new study UIs; SRS model
-  already supports per-exercise state.
+- **More skills, not more games** (ADR-0017). Each `Exercise` value is one skill with its own SRS
+  score.
+  - Next candidate: **By ear**, hearing the word or a sentence (`BACKLOG.md`).
+  - A game (word assembler, crossword, typed answers for Produce) would only be a way to show an
+    existing skill's card; typed Produce is in `BACKLOG.md`.
+  - The crossword was dropped: weak evidence for it, and it is expensive to build for a phone.
 - **Export to `.apkg`** (native C# writer) — inverse of the importer.
 - **Audio / TTS** pronunciation, per-language study directions, an in-app FSRS optimizer.
 - **Per-user AI keys**, additional providers (DeepL/Google) via the existing `IWordLookupProvider`.

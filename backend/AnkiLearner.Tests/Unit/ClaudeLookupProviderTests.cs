@@ -187,6 +187,7 @@ public class ClaudeLookupProviderTests
     [InlineData("lookup", 3)]    // root card, meanings, example_translations
     [InlineData("translate", 5)] // root, input_translations, card, meanings, example_translations
     [InlineData("improve", 4)]   // root, card, meanings, example_translations
+    [InlineData("context", 3)]   // root, word, sentence
     public void Schemas_CloseEveryObject_RequireEveryProperty_AndAvoidUnsupportedKeywords(
         string schema, int expectedObjects)
     {
@@ -194,6 +195,7 @@ public class ClaudeLookupProviderTests
         {
             "lookup" => ClaudeLookupProvider.BuildSchema(["en", "uk"]),
             "translate" => ClaudeLookupProvider.BuildTranslateSchema("da", ["en", "uk"]),
+            "context" => ClaudeLookupProvider.BuildContextSchema(),
             _ => ClaudeLookupProvider.BuildImproveSchema(["en", "uk"]),
         });
 
@@ -426,11 +428,11 @@ public class ClaudeLookupProviderTests
 
     [Fact]
     public void ParseImproveResult_RejectsANonObjectRoot() =>
-        Assert.Throws<InvalidOperationException>(() => ClaudeLookupProvider.ParseImproveResult("[]", ["en"]));
+        Assert.Throws<ProviderAnswerException>(() => ClaudeLookupProvider.ParseImproveResult("[]", ["en"]));
 
     [Fact]
     public void ParseTranslateResult_RejectsANonObjectRoot() =>
-        Assert.Throws<InvalidOperationException>(
+        Assert.Throws<ProviderAnswerException>(
             () => ClaudeLookupProvider.ParseTranslateResult("[]", "hund", "da", ["en"]));
 
     [Theory]
@@ -439,14 +441,16 @@ public class ClaudeLookupProviderTests
     public void Parsers_ReplaceMalformedJson_WithoutQuotingIt(string json)
     {
         // A JsonException message can quote the model's output, and failures are logged.
-        var translate = Assert.Throws<InvalidOperationException>(
+        var translate = Assert.Throws<ProviderAnswerException>(
             () => ClaudeLookupProvider.ParseTranslateResult(json, "hund", "da", ["en"]));
-        var lookup = Assert.Throws<InvalidOperationException>(
+        var lookup = Assert.Throws<ProviderAnswerException>(
             () => ClaudeLookupProvider.ParseResult(json, ["en"]));
-        var improve = Assert.Throws<InvalidOperationException>(
+        var improve = Assert.Throws<ProviderAnswerException>(
             () => ClaudeLookupProvider.ParseImproveResult(json, ["en"]));
+        var context = Assert.Throws<ProviderAnswerException>(
+            () => ClaudeLookupProvider.ParseContextResult(json));
 
-        foreach (var ex in new[] { translate, lookup, improve })
+        foreach (var ex in new[] { translate, lookup, improve, context })
         {
             Assert.Equal("The provider returned malformed JSON.", ex.Message);
             Assert.Null(ex.InnerException);
@@ -458,7 +462,7 @@ public class ClaudeLookupProviderTests
     [InlineData("refusal")]
     public void EnsureCompleted_ThrowsOnATruncatedOrRefusedAnswer(string stopReason)
     {
-        var ex = Assert.Throws<InvalidOperationException>(
+        var ex = Assert.Throws<ProviderAnswerException>(
             () => ClaudeLookupProvider.EnsureCompleted(stopReason, 4096));
         Assert.Contains(stopReason, ex.Message);
         Assert.Contains("4096", ex.Message);
@@ -510,6 +514,9 @@ public class ClaudeLookupProviderTests
         var options = new AnthropicOptions();
         Assert.Equal(4096, options.MaxTokens);
         Assert.Equal(30, options.TimeoutSeconds);
+        // In context sentences: quality first (design record fill-the-gap.md).
+        Assert.Equal("claude-opus-5-5", options.SentenceModel);
+        Assert.Equal("low", options.SentenceEffort);
     }
 
     [Fact]

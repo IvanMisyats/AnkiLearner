@@ -156,11 +156,26 @@ public class WordsController(
         var word = await LoadOwnedWordAsync(id, track: true, ct);
         if (word is null) return NotFound();
 
+        var contextSource = ContextSource.Of(word);
         await ApplyAsync(word, request, settings.KnownLanguages, ct);
         if (word.TermNormalized.Length == 0)
             return Problem(statusCode: StatusCodes.Status400BadRequest,
                 title: "The term is empty after sanitization.");
+        // In context sentences name the old word: throw them away, keep the progress (spec §3.9).
+        // Cleared after the save, in its transaction: if sentence preparation holds the row, the
+        // save waits for it, and this then also clears what it just wrote.
+        var contextChanged = ContextSource.Of(word) != contextSource;
+        await using var tx = contextChanged ? await db.Database.BeginTransactionAsync(ct) : null;
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await db.ContextSentences.Where(s => s.WordId == word.Id).ExecuteDeleteAsync(ct);
+            await db.Words.Where(w => w.Id == word.Id).ExecuteUpdateAsync(u => u
+                .SetProperty(w => w.ContextStatus, ContextStatus.None)
+                .SetProperty(w => w.ContextAttempts, 0)
+                .SetProperty(w => w.ContextForms, new List<string>()), ct);
+            await tx.CommitAsync(ct);
+        }
 
         var updated = await LoadOwnedWordAsync(id, track: false, ct);
         return ToDto(updated!);
@@ -218,6 +233,9 @@ public class WordsController(
         foreach (var exercise in Enum.GetValues<ExerciseType>())
         {
             var state = states.FirstOrDefault(s => s.Exercise == exercise);
+            // In context starts only once Produce is stable and sentences exist (spec §3.9):
+            // relearning never opens it, it only resets a card that is already there.
+            if (state is null && exercise == ExerciseType.InContext) continue;
             var card = state is null ? null : await fsrsInitializer.CurrentMemoryAsync(state, p, ct);
             var before = state is null ? null : SrsSnapshot.Of(state).WithMemory(card);
             double? retrievability = null;

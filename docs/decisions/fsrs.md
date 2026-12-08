@@ -189,6 +189,9 @@ One branch `feature/fsrs`, squash-merged as **one commit** at the end (one push,
 ## Backlog (deliberately not in this feature)
 - Recompute all memory states from the log when weights change (Anki's "reschedule on change").
 - Server-side optimizer, or a review-log export in Anki-optimizer format for re-fitting.
+  - **Since 2026-12 the log also holds `InContext` rows** (ADR-0017): typed, app-graded, and a
+    different skill. Re-fit on the `TargetToKnown`/`KnownToTarget` rows only, or fit In context on
+    its own once it has enough history.
 - Use FSRS memory state from `cards.data` when importing from an FSRS-enabled Anki.
 - Drop the legacy `EaseFactor` / `Repetitions` columns.
 

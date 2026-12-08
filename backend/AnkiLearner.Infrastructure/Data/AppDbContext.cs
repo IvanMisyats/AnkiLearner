@@ -1,3 +1,4 @@
+using AnkiLearner.Core;
 using AnkiLearner.Core.Entities;
 using AnkiLearner.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -18,6 +19,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<WordTag> WordTags => Set<WordTag>();
     public DbSet<SrsState> SrsStates => Set<SrsState>();
     public DbSet<ReviewLogEntry> ReviewLog => Set<ReviewLogEntry>();
+    public DbSet<ContextSentence> ContextSentences => Set<ContextSentence>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -55,6 +57,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(w => w.Transcription).HasMaxLength(Word.TranscriptionMaxLength);
             e.Property(w => w.PartOfSpeech).HasMaxLength(Word.PartOfSpeechMaxLength);
             e.Property(w => w.Gender).HasMaxLength(Word.GenderMaxLength);
+            // Stored as a string for database readability, like SrsState.Exercise.
+            e.Property(w => w.ContextStatus).HasConversion<string>().HasMaxLength(20);
             // Dictionary and study views always filter by user + current learning language.
             e.HasIndex(w => new { w.UserId, w.LanguageCode });
             e.HasIndex(w => new { w.UserId, w.LanguageCode, w.TermNormalized });
@@ -114,6 +118,17 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 .HasFilter("\"AnkiRevlogId\" IS NOT NULL");
             // Deleting a word deletes its history; a reset keeps it (FR-R11).
             e.HasOne(r => r.Word).WithMany().HasForeignKey(r => r.WordId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ContextSentence>(e =>
+        {
+            e.Property(s => s.Sentence).HasMaxLength(ContextSentenceShaper.MaxSentenceLength);
+            e.Property(s => s.Answer).HasMaxLength(ContextSentenceShaper.MaxAnswerLength);
+            e.Property(s => s.Form).HasMaxLength(ContextSentenceShaper.MaxFormLabelLength);
+            e.Property(s => s.Translation).HasMaxLength(ContextSentenceShaper.MaxTranslationLength);
+            // The index behind the FK also serves "this word's sentences".
+            e.HasOne(s => s.Word).WithMany(w => w.ContextSentences).HasForeignKey(s => s.WordId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

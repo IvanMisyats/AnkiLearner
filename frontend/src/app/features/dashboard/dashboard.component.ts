@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
@@ -10,7 +10,8 @@ import { ExerciseType, Language, StudyCountsDto, TagDto } from '../../core/api.t
 import { AuthService } from '../../core/auth.service';
 import { NotifyService } from '../../core/notify.service';
 
-/** Study dashboard (/study): due/new/reviewed-today counters per direction + start buttons (spec FR-R1). */
+/** Study dashboard (/study): due/new/reviewed-today counters per direction (and In context, when
+ *  offered) + start buttons (spec FR-R1). */
 @Component({
   selector: 'app-dashboard',
   imports: [RouterLink, MatCardModule, MatButtonModule, MatIconModule, MatChipsModule],
@@ -31,10 +32,15 @@ import { NotifyService } from '../../core/notify.service';
       }
 
       <div class="directions">
-        @for (direction of directions; track direction.exercise) {
+        @for (direction of directions(); track direction.exercise) {
           <mat-card appearance="outlined">
             <mat-card-header>
               <mat-card-title>{{ directionLabel(direction.exercise) }}</mat-card-title>
+              @if (direction.exercise === 'InContext') {
+                <mat-card-subtitle>
+                  @if (preparing()) { Preparing sentences… } @else { Type the missing word in a sentence }
+                </mat-card-subtitle>
+              }
             </mat-card-header>
             <mat-card-content>
               <div class="counters">
@@ -93,15 +99,19 @@ export class DashboardComponent implements OnInit {
   readonly counts = signal<StudyCountsDto[]>([]);
   readonly tags = signal<TagDto[]>([]);
   readonly selectedTag = signal<string | null>(null);
+  /** True while the server writes In context sentences for the next cards. */
+  readonly preparing = signal(false);
   private readonly languages = signal<Language[]>([]);
 
-  readonly directions: { exercise: ExerciseType }[] = [
-    { exercise: 'TargetToKnown' },
-    { exercise: 'KnownToTarget' },
-  ];
+  /** The two directions always; In context only when the server offers it (it needs the AI). */
+  readonly directions = computed<{ exercise: ExerciseType }[]>(() => {
+    const directions: { exercise: ExerciseType }[] = [{ exercise: 'TargetToKnown' }, { exercise: 'KnownToTarget' }];
+    if (this.countFor('InContext')) directions.push({ exercise: 'InContext' });
+    return directions;
+  });
 
   ngOnInit(): void {
-    this.loadCounts();
+    this.loadCounts().then(() => this.prepareInContext());
     firstValueFrom(this.tagsApi.list()).then((t) => this.tags.set(t)).catch(() => {});
     firstValueFrom(this.settingsApi.languages()).then((l) => this.languages.set(l)).catch(() => {});
   }
@@ -121,7 +131,14 @@ export class DashboardComponent implements OnInit {
     if (!settings) return exercise;
     const target = this.languageName(settings.learningLanguage);
     const known = settings.knownLanguages.map((c) => this.languageName(c)).join(', ');
-    return exercise === 'TargetToKnown' ? `${target} → ${known}` : `${known} → ${target}`;
+    switch (exercise) {
+      case 'TargetToKnown':
+        return `${target} → ${known}`;
+      case 'KnownToTarget':
+        return `${known} → ${target}`;
+      default:
+        return `${target} in context`;
+    }
   }
 
   selectTag(name: string, selected: boolean): void {
@@ -138,6 +155,23 @@ export class DashboardComponent implements OnInit {
       this.counts.set(await firstValueFrom(this.studyApi.counts(this.selectedTag() ?? undefined)));
     } catch (error) {
       this.notify.httpError(error);
+    }
+  }
+
+  /**
+   * Asks the server to write sentences for the next In context cards, then refreshes the
+   * counts, since new cards may now be ready. Nothing waits on it: the other cards work meanwhile.
+   */
+  private async prepareInContext(): Promise<void> {
+    if (!this.countFor('InContext')) return;
+    this.preparing.set(true);
+    try {
+      await firstValueFrom(this.studyApi.prepareContext());
+      await this.loadCounts();
+    } catch {
+      // A failed preparation leaves today's counts as they are; it is tried again later.
+    } finally {
+      this.preparing.set(false);
     }
   }
 }

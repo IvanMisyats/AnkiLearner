@@ -77,6 +77,8 @@ builder.Services.AddScoped<ICurrentUser, CurrentUser>();
 builder.Services.AddScoped<AnkiLearner.Api.Services.SettingsService>();
 builder.Services.AddScoped<AnkiLearner.Api.Services.FsrsInitializer>();
 builder.Services.AddScoped<AnkiLearner.Api.Services.ExistingWordFinder>();
+builder.Services.AddScoped<AnkiLearner.Api.Services.ContextSentenceService>();
+builder.Services.AddSingleton<AnkiLearner.Api.Services.ContextPrepareGate>();
 // Sets up FSRS memory for pre-FSRS states after startup, off the startup path (spec §5).
 builder.Services.AddHostedService<AnkiLearner.Api.Services.FsrsSetupOnStartup>();
 builder.Services.AddSingleton<IContentSanitizer, AnkiLearner.Infrastructure.ContentSanitizer>();

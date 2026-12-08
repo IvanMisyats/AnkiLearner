@@ -349,3 +349,54 @@
     just before it can come up the other way just after. A rolling window would avoid that, at
     the cost of a second notion of "today".
 - **Links:** spec FR-R4, §5.6; `Api/Controllers/StudyController.cs`.
+
+## ADR-0017 — One SRS score per skill; In context (fill the gap)
+- **Status:** Accepted (2026-12-08). Replaces the plan in spec §10 for one `Exercise` value per
+  game (word assembler, crossword).
+- **Context:**
+  - The app trained two skills per word, recognising and producing the citation form. Nothing
+    trained using a word in a sentence: gender, definite forms, plurals, tenses, agreement.
+  - The plan was one exercise type, and one SRS score, per game. Several games testing the same
+    memory would multiply the daily reviews and count one memory as several things to learn.
+  - From the literature (design record): the number of retrievals matters more than the exercise's
+    variety; recall beats recognition for learning how a word is written; typed recall is about as
+    good for memory as silent recall, so typing earns its place through objective checking;
+    sentence work while first learning a word can hurt memory for its form.
+- **Decision:**
+  - **One `ExerciseType` per skill** (Recognise, Produce, In context, later By ear). A game is a
+    way to show a skill's card, never a score of its own. The crossword is dropped.
+  - **In context:** a learning-language sentence with a gap, plus its translation (the
+    Duolingo-style cue the owner chose over showing the citation form). The user types the word
+    in the right form, and **the app grades** it: Good or Again, known forms are checked before a
+    one-letter slip, Hint means Again, and Count as correct overrides a miss. Its own FSRS state
+    per word.
+  - **Only for words stable in Produce** (≥ 7 days), within the shared daily new limit.
+  - **Sentences are AI-written ahead, never while serving a card,** by their own model:
+    **`claude-opus-5-5` at `low` effort** (`Anthropic:SentenceModel` / `SentenceEffort`).
+    - **The gate:** 52 real words, judged by reading. Haiku at `low` made several wrong forms and
+      agreements ("undertekstene", "Det røde hindbæret", "Døren er malet blåt"); `medium` gave no
+      clear gain. Opus at `low` made one agreement error in about 140 sentences, and its form lists
+      were more complete.
+    - **The cost:** about $0.006 per word against $0.0004 on Haiku. Opus used a third of Haiku's
+      output tokens, but its token price is 40 times higher. The sentences are written once per
+      word, and learners take them as correct. Prepare
+    makes at most one call per run, paced per user. An unusable answer costs attempts (three ⇒
+    `Unsuitable`); an outage costs none. Up to 3 sentences per word, rotated.
+  - **Edits** to the term (ignoring the article), gender or part of speech throw sentences away,
+    and progress is kept. Row locks close the race with preparation.
+- **Consequences:**
+  - A third queue per word, so more daily reviews. It is limited by the stability gate and the
+    daily limit, and started by hand from the dashboard.
+  - A forgotten word lapses in both Produce and In context: the cost of the translation-only cue.
+  - **Wrong Danish can be learned as correct.** On Opus, the gate found about 1 sentence in 70
+    with an error; on Haiku it was 1 in 30–50, with wrong forms. A form missing from a word's
+    list passes as a slip. Bad sentence removes a sentence in one tap.
+  - **About $6, once, for a dictionary of ~1,000 words,** plus rewrites after edits or Bad sentence.
+  - No server-side refusal fallback: a refusal counts as an unusable answer (attempts, then
+    `Unsuitable`). For vocabulary sentences that is rare, and it costs one word its In context card.
+  - Without an AI key, In context is offered only to users who already have cards.
+  - In context reviews enter `ReviewLog`. A weights re-fit should use the Recognise/Produce rows,
+    or fit In context on its own.
+- **Links:** spec §3.9, FR-R2, §5.6, §6; design record `fill-the-gap.md`;
+  `Api/Services/ContextSentenceService.cs`, `Core/ContextSentenceShaper.cs`,
+  `frontend/src/app/features/study/context-study.component.ts`.

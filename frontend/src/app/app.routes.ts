@@ -31,6 +31,12 @@ export const routes: Routes = [
           import('./features/translate/translate.component').then((m) => m.TranslateComponent),
       },
       {
+        // In context has its own screen (typed answers); declared before the generic route.
+        path: 'study/InContext',
+        loadComponent: () =>
+          import('./features/study/context-study.component').then((m) => m.ContextStudyComponent),
+      },
+      {
         path: 'study/:exercise',
         loadComponent: () =>
           import('./features/study/study.component').then((m) => m.StudyComponent),

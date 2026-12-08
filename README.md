@@ -29,8 +29,10 @@ study progress and review history · FSRS-6 spaced repetition (per-user retentio
 UI (study from a phone browser) · Translate mode: translate a word, phrase or sentence and add
 the AI-picked words to your dictionary in one tap · Improve with AI: rewrite an existing word
 (article, all main meanings, IPA, example, split mixed-up words), with a "needs improving" queue ·
-pronunciation via the browser's speech · installable Android app (PWA) with Translate /
-Learn shortcuts that accepts text shared from other apps.
+In context: a typed fill-the-gap exercise on AI-written sentences, checked and graded by the app,
+with its own spaced-repetition score per word · pronunciation via the browser's speech ·
+installable Android app (PWA) with Translate / Learn shortcuts that accepts text shared from
+other apps.
 
 ## Running locally (development)
 
@@ -48,7 +50,8 @@ dotnet user-secrets set "Anthropic:ApiKey" (Get-Clipboard) --project backend/Ank
 ```
 
 In production it is `ANTHROPIC_API_KEY` in `app.env`, alongside `ANTHROPIC_MODEL` /
-`ANTHROPIC_EFFORT` — the one file for production settings; edits apply within 5 minutes
+`ANTHROPIC_EFFORT` (and `ANTHROPIC_SENTENCE_MODEL` / `ANTHROPIC_SENTENCE_EFFORT` for In context)
+— the one file for production settings; edits apply within 5 minutes
 (see `infra/app.env.example` and the Operations section of `infra/README.md`).
 
 ## Configuration
@@ -65,6 +68,8 @@ In production it is `ANTHROPIC_API_KEY` in `app.env`, alongside `ANTHROPIC_MODEL
 | `Anthropic:ApiKey` | no | *(empty — AI lookup and translate disabled)* | Server-level Claude API key; the bare `ANTHROPIC_API_KEY` env var also works |
 | `Anthropic:Model` | no | `claude-haiku-5-5` | Model used for word lookup and translate — any Claude model id |
 | `Anthropic:Effort` | no | `low` | Thinking depth (`low`…`max`); `default` sends none — needed for models without effort support (e.g. `claude-haiku-4-5`) |
+| `Anthropic:SentenceModel` | no | `claude-opus-5-5` | Model for In context fill-the-gap sentences (written once per word, in the background; quality first — about $0.006 per word) |
+| `Anthropic:SentenceEffort` | no | `low` | Thinking depth for `SentenceModel`; same values as `Anthropic:Effort` |
 | `Anthropic:MaxTokens` | no | `4096` | Output cap per AI call, thinking included — only a ceiling; a truncated answer is a 502 |
 | `Anthropic:TimeoutSeconds` | no | `30` | Total time limit per AI call, SDK retries included; exceeded ⇒ 502 |
 | `Import:MaxUploadBytes` | no | `52428800` (50 MB) | Size cap for uploaded `.apkg` files |

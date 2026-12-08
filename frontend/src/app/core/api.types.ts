@@ -204,7 +204,8 @@ export interface ImportCommitResponse {
   historyReviews: number;
 }
 
-export type ExerciseType = 'TargetToKnown' | 'KnownToTarget';
+/** A skill trained per word (Recognise, Produce, In context), each with its own SRS score. */
+export type ExerciseType = 'TargetToKnown' | 'KnownToTarget' | 'InContext';
 export type ReviewGrade = 'Again' | 'Hard' | 'Good' | 'Easy';
 
 export interface StudyIntervalsDto {
@@ -220,6 +221,26 @@ export interface StudyCardDto {
   answer: string;
   isNew: boolean;
   intervals: StudyIntervalsDto;
+  /** Only on In context cards. ("?" = the property may be missing, like an optional in C#.) */
+  context?: ContextCardDto | null;
+}
+
+/**
+ * An In context sentence: before + the gap + after. The gap's answer is `answer`; a typed
+ * answer in `accepted` is right too, and one in `forms` is the right word in the wrong form.
+ * All plain text, never HTML.
+ */
+export interface ContextCardDto {
+  sentenceId: string;
+  before: string;
+  answer: string;
+  after: string;
+  accepted: string[];
+  forms: string[];
+  /** Grammatical label of the answer's form, e.g. "definite singular". */
+  form: string;
+  /** The whole sentence in the user's first known language: the cue. */
+  translation: string;
 }
 
 export interface StudyNextResponse {
