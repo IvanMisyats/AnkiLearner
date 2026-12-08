@@ -17,12 +17,13 @@ public class AnthropicOptions
 
     /// <summary>Model for In context sentences (spec §3.9). Learners take these sentences as
     /// correct, and they are written once per word in the background, so quality beats price and
-    /// speed here: on 52 real Danish words, Opus at low effort made one error where Haiku made
-    /// several (design record fill-the-gap.md).</summary>
+    /// speed here: on real Danish words Haiku made several grammar errors, Opus at low effort two
+    /// and Opus at medium none (design record fill-the-gap.md).</summary>
     public string SentenceModel { get; set; } = "claude-opus-5-5";
 
-    /// <summary>Thinking depth for <see cref="SentenceModel"/>; same values as <see cref="Effort"/>.</summary>
-    public string SentenceEffort { get; set; } = "low";
+    /// <summary>Thinking depth for <see cref="SentenceModel"/>; same values as <see cref="Effort"/>.
+    /// Medium: no grammar errors in ~235 test sentences, against two agreement errors at low.</summary>
+    public string SentenceEffort { get; set; } = "medium";
 
     /// <summary>Output cap per call, thinking included. Only a ceiling: a 5-card translation stays
     /// well below it.</summary>

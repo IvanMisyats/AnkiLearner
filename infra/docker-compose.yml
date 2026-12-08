@@ -42,7 +42,7 @@ services:
       - Anthropic__Model=${ANTHROPIC_MODEL:-claude-haiku-5-5}
       - Anthropic__Effort=${ANTHROPIC_EFFORT:-low}
       - Anthropic__SentenceModel=${ANTHROPIC_SENTENCE_MODEL:-claude-opus-5-5}
-      - Anthropic__SentenceEffort=${ANTHROPIC_SENTENCE_EFFORT:-low}
+      - Anthropic__SentenceEffort=${ANTHROPIC_SENTENCE_EFFORT:-medium}
       # Workstation GC: the box is shared and 2 vCPU. Server GC would reserve per-core heaps.
       - DOTNET_gcServer=0
 

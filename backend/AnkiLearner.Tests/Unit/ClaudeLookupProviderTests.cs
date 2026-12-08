@@ -516,7 +516,7 @@ public class ClaudeLookupProviderTests
         Assert.Equal(30, options.TimeoutSeconds);
         // In context sentences: quality first (design record fill-the-gap.md).
         Assert.Equal("claude-opus-5-5", options.SentenceModel);
-        Assert.Equal("low", options.SentenceEffort);
+        Assert.Equal("medium", options.SentenceEffort);
     }
 
     [Fact]

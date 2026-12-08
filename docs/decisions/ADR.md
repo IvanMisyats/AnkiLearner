@@ -372,26 +372,28 @@
     per word.
   - **Only for words stable in Produce** (≥ 7 days), within the shared daily new limit.
   - **Sentences are AI-written ahead, never while serving a card,** by their own model:
-    **`claude-opus-5-5` at `low` effort** (`Anthropic:SentenceModel` / `SentenceEffort`).
-    - **The gate:** 52 real words, judged by reading. Haiku at `low` made several wrong forms and
-      agreements ("undertekstene", "Det røde hindbæret", "Døren er malet blåt"); `medium` gave no
-      clear gain. Opus at `low` made one agreement error in about 140 sentences, and its form lists
-      were more complete.
-    - **The cost:** about $0.006 per word against $0.0004 on Haiku. Opus used a third of Haiku's
-      output tokens, but its token price is 40 times higher. The sentences are written once per
-      word, and learners take them as correct. Prepare
-    makes at most one call per run, paced per user. An unusable answer costs attempts (three ⇒
-    `Unsuitable`); an outage costs none. Up to 3 sentences per word, rotated.
+    **`claude-opus-5-5` at `medium` effort** (`Anthropic:SentenceModel` / `SentenceEffort`).
+    - **The gate:** real proof-of-concept words, judged by reading.
+      - **Haiku at `low`** made several wrong forms and agreements ("undertekstene", "Det røde
+        hindbæret", "Døren er malet blåt"), and `medium` gave no clear gain.
+      - **Opus at `low`** made two agreement errors in ~235 sentences ("et lyst blåt farve", "en
+        berømte skuespiller").
+      - **Opus at `medium`** made none in the same ~235.
+      - **Opus at `high`** was tried on the first set only and was no better than `medium`.
+    - **The cost:** about $0.01 per word, against $0.006 at `low` and $0.0004 on Haiku. The
+      sentences are written once per word, and learners take them as correct.
+    - **Prepare** makes at most one call per run, paced per user. An unusable answer costs
+      attempts (three ⇒ `Unsuitable`); an outage costs none. Up to 3 sentences per word, rotated.
   - **Edits** to the term (ignoring the article), gender or part of speech throw sentences away,
     and progress is kept. Row locks close the race with preparation.
 - **Consequences:**
   - A third queue per word, so more daily reviews. It is limited by the stability gate and the
     daily limit, and started by hand from the dashboard.
   - A forgotten word lapses in both Produce and In context: the cost of the translation-only cue.
-  - **Wrong Danish can be learned as correct.** On Opus, the gate found about 1 sentence in 70
-    with an error; on Haiku it was 1 in 30–50, with wrong forms. A form missing from a word's
-    list passes as a slip. Bad sentence removes a sentence in one tap.
-  - **About $6, once, for a dictionary of ~1,000 words,** plus rewrites after edits or Bad sentence.
+  - **Wrong Danish can still be learned as correct.** On Opus at `medium` the gate found no
+    grammar errors, but about 1 sentence in 100–150 was unidiomatic, and the gate is small. A form
+    missing from a word's list passes as a slip. Bad sentence removes a sentence in one tap.
+  - **About $10, once, for a dictionary of ~1,000 words,** plus rewrites after edits or Bad sentence.
   - No server-side refusal fallback: a refusal counts as an unusable answer (attempts, then
     `Unsuitable`). For vocabulary sentences that is rare, and it costs one word its In context card.
   - Without an AI key, In context is offered only to users who already have cards.

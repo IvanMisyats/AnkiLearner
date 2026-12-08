@@ -68,8 +68,8 @@ In production it is `ANTHROPIC_API_KEY` in `app.env`, alongside `ANTHROPIC_MODEL
 | `Anthropic:ApiKey` | no | *(empty — AI lookup and translate disabled)* | Server-level Claude API key; the bare `ANTHROPIC_API_KEY` env var also works |
 | `Anthropic:Model` | no | `claude-haiku-5-5` | Model used for word lookup and translate — any Claude model id |
 | `Anthropic:Effort` | no | `low` | Thinking depth (`low`…`max`); `default` sends none — needed for models without effort support (e.g. `claude-haiku-4-5`) |
-| `Anthropic:SentenceModel` | no | `claude-opus-5-5` | Model for In context fill-the-gap sentences (written once per word, in the background; quality first — about $0.006 per word) |
-| `Anthropic:SentenceEffort` | no | `low` | Thinking depth for `SentenceModel`; same values as `Anthropic:Effort` |
+| `Anthropic:SentenceModel` | no | `claude-opus-5-5` | Model for In context fill-the-gap sentences (written once per word, in the background; quality first — about $0.01 per word) |
+| `Anthropic:SentenceEffort` | no | `medium` | Thinking depth for `SentenceModel`; same values as `Anthropic:Effort` |
 | `Anthropic:MaxTokens` | no | `4096` | Output cap per AI call, thinking included — only a ceiling; a truncated answer is a 502 |
 | `Anthropic:TimeoutSeconds` | no | `30` | Total time limit per AI call, SDK retries included; exceeded ⇒ 502 |
 | `Import:MaxUploadBytes` | no | `52428800` (50 MB) | Size cap for uploaded `.apkg` files |

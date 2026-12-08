@@ -78,11 +78,29 @@
   | Latency per 4-word call | 6–17 s | 4–11 s |
   | Cost (52 words) | $0.02 | $0.33, so ~$0.006 per word |
 
-  **Decision: Opus 5.5 at `low` for the sentences only.** Its own settings,
-  `Anthropic:SentenceModel` / `SentenceEffort`, default to `claude-opus-5-5` / `low`; lookup,
-  Translate and Improve stay on Haiku. The sentences are written once per word, and learners take
-  them as correct, so roughly $6 once for a dictionary of ~1,000 words is worth the gain. A
-  server-side refusal fallback was not added: a refusal already counts as an unusable answer.
+  **Decision: Opus 5.5 for the sentences only.** Its own settings are `Anthropic:SentenceModel` /
+  `SentenceEffort`; lookup, Translate and Improve stay on Haiku. A server-side refusal fallback
+  was not added: a refusal already counts as an unusable answer.
+- **Opus effort (2026-12-08, the owner's request: "test higher efforts").**
+  - **Runs:**
+    - **Set 1** (the 52 words) at `medium` and `high`.
+    - **Set 2:** 32 other real words (seed 11, sentence-like terms left out) at `low` and
+      `medium`.
+
+    Same prompt, judged by reading.
+
+  | Opus 5.5 | Grammar errors | Unidiomatic | Cost per word | Per 4-word call |
+  |---|---|---|---|---|
+  | `low` (sets 1 + 2, ~235 sentences) | 2: "et lyst blåt farve", "en berømte skuespiller" | 1–2 (a tense slip) | ~$0.006 | 4–11 s |
+  | `medium` (sets 1 + 2, ~235 sentences) | 0 | 1: "er gået … for en time siden" | ~$0.010 | 8–20 s |
+  | `high` (set 1, ~140 sentences) | 0 | 1: "husket at have taget" | ~$0.011 | 8–22 s |
+
+  **Decision: `medium`.**
+  - Both of `low`'s errors are agreement errors, exactly what the exercise teaches.
+  - `high` gave nothing over `medium` for a little more time and money.
+  - About $10, once, for a dictionary of ~1,000 words.
+  - The judging is one reader's, on one run per setting, so these are small numbers. Bad
+    sentence stays the remedy.
   - **Latency:** 6–22 s per 4-word call; the first call also compiles the schema. This call
     therefore gets its own ceilings, `ContextMaxTokens` 8192 and `ContextTimeoutSeconds` 60.
     Nobody waits on it.

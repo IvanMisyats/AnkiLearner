@@ -198,7 +198,7 @@ fill the gap in the Duolingo style. `ExerciseType` is now **one value per skill*
 not scores (ADR-0017). An AI-written learning-language sentence with a gap plus its translation;
 the user types the word in the right form and the app grades it (Good/Again; known forms are
 checked before a one-letter slip). Only for words stable in Produce (≥ 7 d). Sentences are written
-ahead by `POST /api/study/in-context/prepare` (Opus 5.5 at low effort via `Anthropic:SentenceModel`,
+ahead by `POST /api/study/in-context/prepare` (Opus 5.5 at medium effort via `Anthropic:SentenceModel`,
 quality over price; paced per user), never while
 serving a card. The test host has no AI by default. Spec §3.9; design record
 `docs/decisions/fill-the-gap.md`.

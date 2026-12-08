@@ -84,12 +84,13 @@ public class ClaudeLookupProvider : IWordLookupProvider
     }
 
     /// <summary>Output ceiling for <see cref="GenerateContextSentencesAsync"/>, thinking included.
-    /// At 4096 a batch of four adjectives ran out once on Haiku; Opus at low effort uses ~1,100.</summary>
+    /// At 4096 a batch of four adjectives ran out once on Haiku; Opus at medium effort uses
+    /// ~1,000–2,600.</summary>
     public const int ContextMaxTokens = 8192;
 
     /// <summary>Time limit for <see cref="GenerateContextSentencesAsync"/>: it runs in the
-    /// background; a batch took 4–11 s on Opus and 6–22 s on Haiku (the first call also compiles
-    /// the schema).</summary>
+    /// background; a batch took 8–22 s on Opus at medium or high effort (the first call also
+    /// compiles the schema).</summary>
     public const int ContextTimeoutSeconds = 60;
 
     /// <summary>One structured-output call; returns the JSON text. The exceptions this class throws

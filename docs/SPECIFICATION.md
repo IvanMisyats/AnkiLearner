@@ -439,7 +439,7 @@ A typed exercise in the Duolingo style, and the third skill per word. Design rec
     a sentence only when its answer occurs in it exactly once, as whole words. The word's forms
     always include the term with and without its article or infinitive marker.
   - **Model:** its own, `Anthropic:SentenceModel` / `Anthropic:SentenceEffort`, by default
-    `claude-opus-5-5` at `low`. The sentences are taken as correct and are written once per word,
+    `claude-opus-5-5` at `medium`. The sentences are taken as correct and are written once per word,
     so quality comes before price. This call has its own ceilings of 8192 output tokens and 60 s.
 - **FR-C6 Pacing and failures.**
   - Preparation runs once at a time per user, with AI calls at least 10 s apart. A failed call
@@ -891,7 +891,7 @@ All endpoints validate input and return RFC-7807 problem responses on error.
 | `Anthropic:Model` | lookup + translate model | `claude-haiku-5-5` |
 | `Anthropic:Effort` | thinking depth; `default` ⇒ not sent | `low` |
 | `Anthropic:SentenceModel` | In context sentence model (FR-C5) | `claude-opus-5-5` |
-| `Anthropic:SentenceEffort` | its thinking depth | `low` |
+| `Anthropic:SentenceEffort` | its thinking depth | `medium` |
 | `Anthropic:MaxTokens` | output cap per AI call, thinking included (only a ceiling) | `4096` |
 | `Anthropic:TimeoutSeconds` | total time limit per AI call, retries included | `30` |
 | `Jwt:Issuer/Audience/SigningKey` | token signing | required (generate per instance) |
