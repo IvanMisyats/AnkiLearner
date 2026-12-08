@@ -53,6 +53,35 @@ quality.
   `sund` "sound, food, well" stayed one card every time, while "healthy; strait" split every time.
   `docs/decisions/word-improve.md` records a full gate.
 
+### A provider call with no endpoint, or comparing models and efforts
+
+In context sentences are only written by a background service, so there is no endpoint to call.
+Comparing models or efforts also needs the token usage, which the provider doesn't return.
+`docs/decisions/fill-the-gap.md` records the gate this recipe produced.
+
+- **A scratch console project** in the scratchpad:
+  - It references `backend/AnkiLearner.Infrastructure/AnkiLearner.Infrastructure.csproj` by
+    absolute path.
+  - It rebuilds the provider's request from its public static builders
+    (`BuildContextSystemPrompt`, `BuildContextSchema`, `BuildContextUserMessage`,
+    `BuildOutputConfig`).
+  - It calls `client.Messages.Create` itself and reads `response.Usage` to get the cost. Then it
+    runs `ParseContextResult` and `ContextSentenceShaper.Shape` like the app.
+- **Passing the key without printing it:**
+  `export ANKI_GATE_KEY="$(dotnet user-secrets list --project backend/AnkiLearner.Api | sed -n 's/^Anthropic:ApiKey = //p')"`.
+- **Run the settings side by side** (`cmd A & cmd B & wait`), each writing JSON. Print a compact
+  view with the gap marked, and read every sentence.
+- **Judge for real:**
+  - Check any doubtful form in a dictionary before you claim "no errors". The gate's first claim
+    missed `hindbæret` (correct: `hindbærret`).
+  - One run per setting is a small sample. Before deciding on a difference of one or two errors,
+    run a second, fresh set of words (another random seed).
+- **Price per token misleads:** compare the measured output tokens. Haiku 5.5 thinks longer, so
+  it used about 3× Opus 5.5's output tokens at `low`. Opus came out ~16× dearer, not 40×.
+- **Smoke-test the app's own path once:** construct `ClaudeLookupProvider` with default
+  `AnthropicOptions` and call the real method on two words. That proves the configured
+  model/effort defaults work.
+
 ## Browser end-to-end
 
 The Claude-in-Chrome extension isn't always connected. Python Playwright is installed and drives

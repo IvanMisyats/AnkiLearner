@@ -214,7 +214,19 @@ dotnet run --project AnkiLearner.Api          # EF migrations applied on startup
 
 # frontend (from frontend/)
 npm install && npm start                      # ng serve, proxies /api to the backend
+
+# a schema change (from backend/); migrations live in Infrastructure/Data/Migrations
+dotnet ef migrations add <Name> --project AnkiLearner.Infrastructure --startup-project AnkiLearner.Api --output-dir Data/Migrations
 ```
+
+**Read every generated migration before committing.** A new non-nullable column fills existing
+rows with the migration's `defaultValue`, not the C# initializer. The scaffolded value has been
+wrong before:
+- `0` for an int that defaulted to 36500;
+- `""` for an enum stored as a string, which EF can't read back;
+- nothing at all for a `text[]`, so adding the column fails on existing rows.
+
+Hand-edit the default and comment why, as in `InContextSentences`.
 
 **Working in a git worktree:** start the dev DB from the **main checkout**, not from the worktree.
 Compose takes the project name from the folder, but `container_name: ankilearner-db-dev` is fixed.
