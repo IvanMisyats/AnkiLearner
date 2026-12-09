@@ -36,9 +36,7 @@ public static class InContextKit
         var auth = await (await client.PostAsJsonAsync("/api/auth/register", new { email, password = "password123" }))
             .ReadAsAsync<AuthResponse>();
         client.DefaultRequestHeaders.Authorization = new("Bearer", auth.AccessToken);
-        (await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "en", "uk" }, dailyNewLimit }))
-            .EnsureSuccessStatusCode();
+        await client.UseCourseAsync("da", ["en", "uk"], dailyNewLimit);
         return new InContextSession(client, app, provider);
     }
 

@@ -15,38 +15,26 @@ public class SettingsController(
     Infrastructure.Data.AppDbContext db,
     ICurrentUser currentUser,
     SettingsService settingsService,
+    CourseService courses,
     FsrsInitializer fsrsInitializer) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<SettingsDto>> Get(CancellationToken ct)
     {
         var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        return ToDto(settings);
+        return SettingsDto.From(settings, await courses.ListAsync(currentUser.UserId, ct));
     }
 
+    /// <summary>The per-user scheduler settings. Languages and limits are per course
+    /// (<see cref="CoursesController"/>).</summary>
     [HttpPut]
     public async Task<ActionResult<SettingsDto>> Update(UpdateSettingsRequest request, CancellationToken ct)
     {
-        if (!LanguageCatalog.IsValid(request.LearningLanguage))
-            return Problem(statusCode: StatusCodes.Status400BadRequest,
-                title: $"Unknown language code '{request.LearningLanguage}'.");
-
-        var known = request.KnownLanguages.Distinct().ToList();
-        var invalid = known.FirstOrDefault(c => !LanguageCatalog.IsValid(c));
-        if (invalid is not null)
-            return Problem(statusCode: StatusCodes.Status400BadRequest,
-                title: $"Unknown language code '{invalid}'.");
-        if (known.Contains(request.LearningLanguage))
-            return Problem(statusCode: StatusCodes.Status400BadRequest,
-                title: "The learning language cannot also be a known language.");
         if (request.FsrsWeights is { Length: > 0 } weights && Fsrs.Validate(weights) is { } weightError)
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: weightError);
 
         var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
         var before = settings.SchedulerParameters();
-        settings.LearningLanguage = request.LearningLanguage;
-        settings.KnownLanguages = known;
-        settings.DailyNewLimit = request.DailyNewLimit;
         if (request.MaxIntervalDays is { } max) settings.MaxIntervalDays = max;
         if (request.DesiredRetention is { } retention) settings.DesiredRetention = retention;
         // Omitted = unchanged; an empty list goes back to the default weights.
@@ -60,10 +48,8 @@ public class SettingsController(
         if (!SameScheduler(before, settings.SchedulerParameters()))
             await fsrsInitializer.TrySetUpAsync(currentUser.UserId, onlyUnset: false);
 
-        return ToDto(settings);
+        return SettingsDto.From(settings, await courses.ListAsync(currentUser.UserId, ct));
     }
-
-    private static SettingsDto ToDto(Core.Entities.UserSettings s) => SettingsDto.From(s);
 
     private static bool SameScheduler(FsrsParameters a, FsrsParameters b) =>
         a.DesiredRetention == b.DesiredRetention && a.MaxIntervalDays == b.MaxIntervalDays

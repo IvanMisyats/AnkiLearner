@@ -13,6 +13,7 @@ import { firstValueFrom } from 'rxjs';
 import { LookupApi, SettingsApi, TranslateApi, WordsApi } from '../../core/api.services';
 import { Language } from '../../core/api.types';
 import { AuthService } from '../../core/auth.service';
+import { CourseService } from '../../core/course.service';
 import { NotifyService } from '../../core/notify.service';
 import { toSaveWordRequest } from './save-request';
 import { MAX_TRANSLATE_LENGTH, extractSharedText } from './shared-text';
@@ -206,6 +207,7 @@ export class TranslateComponent implements OnInit, AfterViewInit {
   private readonly lookupApi = inject(LookupApi);
   private readonly settingsApi = inject(SettingsApi);
   private readonly auth = inject(AuthService);
+  private readonly courses = inject(CourseService);
   private readonly notify = inject(NotifyService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -228,13 +230,15 @@ export class TranslateComponent implements OnInit, AfterViewInit {
   private readonly input = viewChild<ElementRef<HTMLTextAreaElement>>('input');
 
   // computed() is a read-only signal derived from others; it recalculates when they change.
-  readonly knownLanguages = computed(() => this.auth.settings()?.knownLanguages ?? []);
+  // Translate works in this tab's course: its learning language and the languages it is
+  // explained in. The toolbar's switcher shows which course that is.
+  readonly knownLanguages = computed(() => this.courses.active()?.knownLanguages ?? []);
   /** Without the user's languages (settings failed to load) a word would be saved untranslated. */
   readonly canAdd = computed(() => this.knownLanguages().length > 0);
   /** The toggle's languages after Auto: the learning language, then the known ones. */
   readonly languageCodes = computed(() => {
-    const settings = this.auth.settings();
-    return settings ? [settings.learningLanguage, ...settings.knownLanguages] : [];
+    const course = this.courses.active();
+    return course ? [course.languageCode, ...course.knownLanguages] : [];
   });
 
   /** The input in every other language, learning language first; empty ones skipped. */
@@ -389,11 +393,11 @@ export class TranslateComponent implements OnInit, AfterViewInit {
 
   /** Whose translation this is: the user and their languages, e.g. "u1|da|en,uk". */
   private ownerKey(): string {
-    const settings = this.auth.settings();
+    const course = this.courses.active();
     return [
       this.auth.user()?.id ?? '',
-      settings?.learningLanguage ?? '',
-      (settings?.knownLanguages ?? []).join(','),
+      course?.languageCode ?? '',
+      (course?.knownLanguages ?? []).join(','),
     ].join('|');
   }
 

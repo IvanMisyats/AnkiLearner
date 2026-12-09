@@ -5,11 +5,19 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { LookupApi, SettingsApi, StudyApi } from '../../core/api.services';
 import { Language, StudyCountsDto } from '../../core/api.types';
-import { AuthService } from '../../core/auth.service';
+import { CourseService } from '../../core/course.service';
+
+/** One Learn card: a course and its cards waiting (null until its counts arrive). */
+interface LearnCard {
+  code: string;
+  backlog: { due: number; new: number } | null;
+}
 
 /**
- * Home (`/`, spec §7): pick a mode — Translate or Learn. Deliberately neutral: two equal cards,
+ * Home (`/`, spec §7): pick a mode — Translate or Learn. Deliberately neutral: equal cards,
  * neither one the default. Each card is a single big link, so the whole card is the tap target.
+ * With several learning languages there is one Learn card per language, primary first; each
+ * opens the study page in its language (`?lang=`, see course.interceptor.ts).
  */
 @Component({
   selector: 'app-home',
@@ -31,23 +39,27 @@ import { AuthService } from '../../core/auth.service';
         </span>
       </a>
 
-      <a class="mode" routerLink="/study" matRipple>
-        <mat-icon class="mode-icon">school</mat-icon>
-        <span class="mode-text">
-          <span class="title">Learn</span>
-          <span class="description">Study the words in your dictionary</span>
-          <!-- "; as cards" names the checked value for use inside the block. -->
-          @if (backlog(); as cards) {
-            @if (cards.due + cards.new === 0) {
-              <!-- Neutral on purpose: also shown for an empty dictionary, and while "Again"
-                   cards are a few minutes away. -->
-              <span class="status muted">Nothing due right now</span>
-            } @else {
-              <span class="status">{{ cards.due }} due &middot; {{ cards.new }} new</span>
+      @for (learn of learnCards(); track learn.code) {
+        <a class="mode" routerLink="/study" [queryParams]="{ lang: learn.code }" matRipple>
+          <mat-icon class="mode-icon">school</mat-icon>
+          <span class="mode-text">
+            <span class="title">
+              @if (courses.several()) { Learn {{ languageName(learn.code) }} } @else { Learn }
+            </span>
+            <span class="description">Study the words in your dictionary</span>
+            <!-- "; as cards" names the checked value for use inside the block. -->
+            @if (learn.backlog; as cards) {
+              @if (cards.due + cards.new === 0) {
+                <!-- Neutral on purpose: also shown for an empty dictionary, and while "Again"
+                     cards are a few minutes away. -->
+                <span class="status muted">Nothing due right now</span>
+              } @else {
+                <span class="status">{{ cards.due }} due &middot; {{ cards.new }} new</span>
+              }
             }
-          }
-        </span>
-      </a>
+          </span>
+        </a>
+      }
     </div>
   `,
   styles: `
@@ -91,36 +103,33 @@ export class HomeComponent implements OnInit {
   private readonly studyApi = inject(StudyApi);
   private readonly lookupApi = inject(LookupApi);
   private readonly settingsApi = inject(SettingsApi);
-  private readonly auth = inject(AuthService);
+  protected readonly courses = inject(CourseService);
 
-  /** null until /api/study/counts answers (and if it fails): the card then shows no numbers. */
-  private readonly counts = signal<StudyCountsDto[] | null>(null);
+  /** Each course's counts by language code; missing until /api/study/counts answers for it
+   *  (or if it fails): its card then shows no numbers. */
+  private readonly counts = signal<Record<string, StudyCountsDto[]>>({});
   /** null until /api/lookup/status answers: the hint shows only on a definite "no". */
   readonly aiAvailable = signal<boolean | null>(null);
   private readonly languages = signal<Language[]>([]);
 
   // computed() is a read-only signal derived from others; it recalculates when they change.
 
-  /** Cards waiting to be studied, summed over both directions (no tag filter). */
-  readonly backlog = computed(() => {
-    const counts = this.counts();
-    if (counts === null) return null;
-    let due = 0;
-    let newCards = 0;
-    for (const direction of counts) {
-      due += direction.due;
-      newCards += direction.new;
-    }
-    return { due, new: newCards };
-  });
+  /** One Learn card per course, primary first, each with its cards waiting to be studied,
+   *  summed over the exercises (no tag filter). Never summed across languages. */
+  readonly learnCards = computed<LearnCard[]>(() =>
+    this.courses.courses().map((course) => ({
+      code: course.languageCode,
+      backlog: sumBacklog(this.counts()[course.languageCode]),
+    })),
+  );
 
-  /** "Look up a word, phrase or sentence in Danish, English or Ukrainian" — the user's languages. */
+  /** "Look up a word, phrase or sentence in Danish, English or Ukrainian": this tab's course. */
   readonly translateDescription = computed(() => {
-    const settings = this.auth.settings();
+    const course = this.courses.active();
     const base = 'Look up a word, phrase or sentence';
     // Until the language names arrive, leave them out rather than flash bare codes.
-    if (!settings || this.languages().length === 0) return base;
-    const names = [settings.learningLanguage, ...settings.knownLanguages].map((code) =>
+    if (!course || this.languages().length === 0) return base;
+    const names = [course.languageCode, ...course.knownLanguages].map((code) =>
       this.languageName(code),
     );
     const last = names.pop();
@@ -131,9 +140,13 @@ export class HomeComponent implements OnInit {
   ngOnInit(): void {
     // Each request fails quietly: the cards still work as links, and the pages they open
     // report problems themselves. .then/.catch is the Promise form of await/try-catch.
-    firstValueFrom(this.studyApi.counts())
-      .then((counts) => this.counts.set(counts))
-      .catch(() => {});
+    for (const course of this.courses.courses()) {
+      const code = course.languageCode;
+      // update() changes a signal based on its current value; `...` copies the other entries.
+      firstValueFrom(this.studyApi.counts(undefined, code))
+        .then((counts) => this.counts.update((all) => ({ ...all, [code]: counts })))
+        .catch(() => {});
+    }
     firstValueFrom(this.lookupApi.status())
       .then((status) => this.aiAvailable.set(status.available))
       .catch(() => {});
@@ -142,7 +155,19 @@ export class HomeComponent implements OnInit {
       .catch(() => {});
   }
 
-  private languageName(code: string): string {
+  languageName(code: string): string {
     return this.languages().find((l) => l.code === code)?.name ?? code.toUpperCase();
   }
+}
+
+/** Due and new cards summed over the exercises; null while the counts are unknown. */
+function sumBacklog(counts: StudyCountsDto[] | undefined): { due: number; new: number } | null {
+  if (!counts) return null;
+  let due = 0;
+  let newCards = 0;
+  for (const exercise of counts) {
+    due += exercise.due;
+    newCards += exercise.new;
+  }
+  return { due, new: newCards };
 }

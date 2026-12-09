@@ -107,9 +107,7 @@ describe('TranslateComponent', () => {
     // The kept result belongs to this user and their languages (see TranslateStateService).
     TestBed.inject(AuthService).user.set({ id: 'u1', email: 'a@example.test' });
     TestBed.inject(AuthService).settings.set({
-      learningLanguage: 'da',
-      knownLanguages: ['en', 'uk'],
-      dailyNewLimit: 20,
+      courses: [{ languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
       maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
     });
     harness = await RouterTestingHarness.create();
@@ -531,9 +529,7 @@ describe('TranslateComponent', () => {
 
     await harness.navigateByUrl('/other');
     TestBed.inject(AuthService).settings.set({
-      learningLanguage: 'de',
-      knownLanguages: ['en', 'uk'],
-      dailyNewLimit: 20,
+      courses: [{ languageCode: 'de', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
       maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
     });
     await render('/translate');

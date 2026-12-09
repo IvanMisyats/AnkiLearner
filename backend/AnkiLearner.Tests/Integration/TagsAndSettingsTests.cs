@@ -64,27 +64,38 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
     }
 
     [Fact]
-    public async Task Settings_UpdateAndReadBack()
+    public async Task Settings_UpdateAndReadBack_WithTheCourses()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+
+        var updated = await (await client.PutAsJsonAsync("/api/settings", new { maxIntervalDays = 365 }))
+            .ReadAsAsync<SettingsDto>();
+        Assert.Equal(365, updated.MaxIntervalDays);
+
+        var fetched = await (await client.GetAsync("/api/settings")).ReadAsAsync<SettingsDto>();
+        Assert.Equal(365, fetched.MaxIntervalDays);
+        var course = Assert.Single(fetched.Courses);
+        Assert.Equal("da", course.LanguageCode);
+        Assert.Equal(["en"], course.KnownLanguages);
+        Assert.Equal(20, course.DailyNewLimit);
+        // Deprecated fields, kept one release: the primary course.
+        Assert.Equal("da", fetched.LearningLanguage);
+        Assert.Equal(["en"], fetched.KnownLanguages);
+        Assert.Equal(20, fetched.DailyNewLimit);
+    }
+
+    [Fact]
+    public async Task Settings_OldClientsLanguageFields_AreIgnored()
     {
         var client = await factory.CreateAuthenticatedClientAsync();
 
         var updated = await (await client.PutAsJsonAsync("/api/settings",
-                new
-                {
-                    learningLanguage = "da",
-                    knownLanguages = new[] { "en", "uk" },
-                    dailyNewLimit = 10,
-                    maxIntervalDays = 365,
-                }))
+                new { learningLanguage = "sv", knownLanguages = new[] { "uk" }, dailyNewLimit = 3, maxIntervalDays = 90 }))
             .ReadAsAsync<SettingsDto>();
-        Assert.Equal(["en", "uk"], updated.KnownLanguages);
-        Assert.Equal(10, updated.DailyNewLimit);
-        Assert.Equal(365, updated.MaxIntervalDays);
-
-        var fetched = await (await client.GetAsync("/api/settings")).ReadAsAsync<SettingsDto>();
-        Assert.Equal("da", fetched.LearningLanguage);
-        Assert.Equal(["en", "uk"], fetched.KnownLanguages);
-        Assert.Equal(365, fetched.MaxIntervalDays);
+        Assert.Equal(90, updated.MaxIntervalDays);
+        Assert.Equal("da", updated.LearningLanguage);
+        Assert.Equal(["en"], updated.KnownLanguages);
+        Assert.Equal(20, updated.DailyNewLimit);
     }
 
     [Fact]
@@ -95,14 +106,11 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
         var initial = await (await client.GetAsync("/api/settings")).ReadAsAsync<SettingsDto>();
         Assert.Equal(Fsrs.DefaultMaxIntervalDays, initial.MaxIntervalDays);
 
-        await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 5, maxIntervalDays = 90 });
+        await client.PutAsJsonAsync("/api/settings", new { maxIntervalDays = 90 });
 
         // Older API clients omit the field entirely — that must not reset the user's choice.
-        var afterOmitted = await (await client.PutAsJsonAsync("/api/settings",
-                new { learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 7 }))
+        var afterOmitted = await (await client.PutAsJsonAsync("/api/settings", new { desiredRetention = 0.9 }))
             .ReadAsAsync<SettingsDto>();
-        Assert.Equal(7, afterOmitted.DailyNewLimit);
         Assert.Equal(90, afterOmitted.MaxIntervalDays);
     }
 
@@ -119,7 +127,6 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
         weights[7] = 0.1; // keep every value inside its bounds
         var updated = await (await client.PutAsJsonAsync("/api/settings", new
             {
-                learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 20,
                 desiredRetention = 0.85, fsrsWeights = weights,
             }))
             .ReadAsAsync<SettingsDto>();
@@ -128,7 +135,7 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         // Omitted fields stay as they are.
         var omitted = await (await client.PutAsJsonAsync("/api/settings",
-                new { learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 15 }))
+                new { maxIntervalDays = 400 }))
             .ReadAsAsync<SettingsDto>();
         Assert.Equal(0.85, omitted.DesiredRetention);
         Assert.Equal(weights, omitted.FsrsWeights);
@@ -136,7 +143,6 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
         // An empty list goes back to the defaults.
         var reset = await (await client.PutAsJsonAsync("/api/settings", new
             {
-                learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 15,
                 fsrsWeights = Array.Empty<double>(),
             }))
             .ReadAsAsync<SettingsDto>();
@@ -155,7 +161,6 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
         var client = await factory.CreateAuthenticatedClientAsync();
         var response = await client.PutAsJsonAsync("/api/settings", new
         {
-            learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 20,
             desiredRetention = retention,
         });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -169,13 +174,11 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
         saved[7] = 0.1;
         (await client.PutAsJsonAsync("/api/settings", new
         {
-            learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 20,
             fsrsWeights = saved,
         })).EnsureSuccessStatusCode();
 
         var tooFew = await client.PutAsJsonAsync("/api/settings", new
         {
-            learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 20,
             fsrsWeights = Fsrs.DefaultWeights.Take(19).ToArray(),
         });
         Assert.Equal(HttpStatusCode.BadRequest, tooFew.StatusCode);
@@ -185,31 +188,12 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
         outOfBounds[20] = 5; // decay must be ≤ 0.8
         var bad = await client.PutAsJsonAsync("/api/settings", new
         {
-            learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 20,
             fsrsWeights = outOfBounds,
         });
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
 
         var fetched = await (await client.GetAsync("/api/settings")).ReadAsAsync<SettingsDto>();
         Assert.Equal(saved, fetched.FsrsWeights);
-    }
-
-    [Fact]
-    public async Task Settings_RejectsInvalidLanguages()
-    {
-        var client = await factory.CreateAuthenticatedClientAsync();
-
-        var badCode = await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "xx", knownLanguages = new[] { "en" }, dailyNewLimit = 20 });
-        Assert.Equal(HttpStatusCode.BadRequest, badCode.StatusCode);
-
-        var badKnown = await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "zz" }, dailyNewLimit = 20 });
-        Assert.Equal(HttpStatusCode.BadRequest, badKnown.StatusCode);
-
-        var overlap = await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "da" }, dailyNewLimit = 20 });
-        Assert.Equal(HttpStatusCode.BadRequest, overlap.StatusCode);
     }
 
     [Fact]

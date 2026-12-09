@@ -7,17 +7,29 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { SettingsApi, StudyApi, TagsApi } from '../../core/api.services';
 import { ExerciseType, Language, StudyCountsDto, TagDto } from '../../core/api.types';
-import { AuthService } from '../../core/auth.service';
+import { CourseService } from '../../core/course.service';
 import { NotifyService } from '../../core/notify.service';
 
 /** Study dashboard (/study): due/new/reviewed-today counters per direction (and In context, when
- *  offered) + start buttons (spec FR-R1). */
+ *  offered) + start buttons (spec FR-R1), for this tab's course. While a secondary course is open,
+ *  one line says how many cards of the primary course are due: a nudge, never a block. */
 @Component({
   selector: 'app-dashboard',
   imports: [RouterLink, MatCardModule, MatButtonModule, MatIconModule, MatChipsModule],
   template: `
     <div class="page">
-      <h1>Learn</h1>
+      <h1>
+        @if (courses.several()) { Learn {{ languageName(courses.activeCode() ?? '') }} } @else { Learn }
+      </h1>
+
+      @if (primaryDue() > 0) {
+        <p class="primary-due">
+          <mat-icon>priority_high</mat-icon>
+          <span>{{ primaryDue() }} {{ languageName(courses.primary()!.languageCode) }}
+            {{ primaryDue() === 1 ? 'card' : 'cards' }} due</span>
+          <button mat-button (click)="studyPrimary()">Study {{ languageName(courses.primary()!.languageCode) }}</button>
+        </p>
+      }
 
       @if (tags().length > 0) {
         <mat-chip-listbox class="tag-filter" aria-label="Limit study to a tag">
@@ -76,6 +88,11 @@ import { NotifyService } from '../../core/notify.service';
   styles: `
     .page { padding: 16px; max-width: 800px; margin: 0 auto; }
     h1 { font-size: 22px; font-weight: 500; }
+    .primary-due {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      margin: 0 0 12px; color: var(--mat-sys-on-surface-variant);
+    }
+    .primary-due mat-icon { color: var(--mat-sys-primary); }
     .tag-filter { display: block; margin-bottom: 12px; }
     .directions { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
     .counters { display: flex; gap: 24px; flex-wrap: wrap; padding: 8px 0; }
@@ -93,8 +110,11 @@ export class DashboardComponent implements OnInit {
   private readonly studyApi = inject(StudyApi);
   private readonly tagsApi = inject(TagsApi);
   private readonly settingsApi = inject(SettingsApi);
-  private readonly auth = inject(AuthService);
+  protected readonly courses = inject(CourseService);
   private readonly notify = inject(NotifyService);
+
+  /** Due cards of the primary course, shown while another course is open; 0 hides the line. */
+  readonly primaryDue = signal(0);
 
   readonly counts = signal<StudyCountsDto[]>([]);
   readonly tags = signal<TagDto[]>([]);
@@ -114,6 +134,13 @@ export class DashboardComponent implements OnInit {
     this.loadCounts().then(() => this.prepareInContext());
     firstValueFrom(this.tagsApi.list()).then((t) => this.tags.set(t)).catch(() => {});
     firstValueFrom(this.settingsApi.languages()).then((l) => this.languages.set(l)).catch(() => {});
+    this.loadPrimaryDue();
+  }
+
+  /** Switches this tab to the primary course and shows its dashboard. */
+  studyPrimary(): void {
+    const primary = this.courses.primary();
+    if (primary) this.courses.switchTo(primary.languageCode, '/study');
   }
 
   countFor(exercise: ExerciseType): StudyCountsDto | undefined {
@@ -125,12 +152,12 @@ export class DashboardComponent implements OnInit {
     return (count?.due ?? 0) + (count?.new ?? 0);
   }
 
-  /** e.g. "Danish → English, Ukrainian" using the user's actual languages (FR-R10). */
+  /** e.g. "Danish → English, Ukrainian" using the course's actual languages (FR-R10). */
   directionLabel(exercise: ExerciseType): string {
-    const settings = this.auth.settings();
-    if (!settings) return exercise;
-    const target = this.languageName(settings.learningLanguage);
-    const known = settings.knownLanguages.map((c) => this.languageName(c)).join(', ');
+    const course = this.courses.active();
+    if (!course) return exercise;
+    const target = this.languageName(course.languageCode);
+    const known = course.knownLanguages.map((c) => this.languageName(c)).join(', ');
     switch (exercise) {
       case 'TargetToKnown':
         return `${target} → ${known}`;
@@ -146,8 +173,21 @@ export class DashboardComponent implements OnInit {
     this.loadCounts();
   }
 
-  private languageName(code: string): string {
+  languageName(code: string): string {
     return this.languages().find((l) => l.code === code)?.name ?? code.toUpperCase();
+  }
+
+  /** Counts the primary course's due cards, only while another course is open. */
+  private async loadPrimaryDue(): Promise<void> {
+    const primary = this.courses.primary();
+    if (!primary || this.courses.isPrimaryActive()) return;
+    try {
+      const counts = await firstValueFrom(this.studyApi.counts(undefined, primary.languageCode));
+      // reduce() folds the list into one value, like LINQ's Aggregate.
+      this.primaryDue.set(counts.reduce((sum, c) => sum + c.due, 0));
+    } catch {
+      // Only a hint: without it the page still works.
+    }
   }
 
   private async loadCounts(): Promise<void> {

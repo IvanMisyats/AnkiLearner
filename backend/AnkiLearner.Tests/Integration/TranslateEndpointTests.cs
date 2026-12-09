@@ -352,9 +352,7 @@ public class TranslateEndpointTests(ApiFactory factory) : IClassFixture<ApiFacto
 
     private static async Task UpdateSettingsAsync(HttpClient client, string learning)
     {
-        var response = await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = learning, knownLanguages = new[] { "en" }, dailyNewLimit = 20 });
-        response.EnsureSuccessStatusCode();
+        await client.UseCourseAsync(learning, ["en"]);
     }
 
     // The wire format; InputKind arrives as its PascalCase name.

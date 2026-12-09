@@ -23,11 +23,15 @@
 | [0012](#adr-0012--review-log) | 2026-11-24 | Review log | Accepted |
 | [0013](#adr-0013--fsrs-6-scheduler) | 2026-11-24 | FSRS-6 scheduler | Accepted |
 | [0014](#adr-0014--one-learning-step-for-new-cards) | 2026-11-24 | One learning step for new cards | Accepted |
+| [0015](#adr-0015--improve-existing-words-with-ai) | 2026-11-29 | Improve existing words with AI | Accepted |
+| [0016](#adr-0016--sibling-rule-a-words-directions-dont-share-a-session-day) | 2026-11-29 | Sibling rule: a word's directions don't share a session day | Accepted |
+| [0017](#adr-0017--one-srs-score-per-skill-in-context-fill-the-gap) | 2026-12-08 | One SRS score per skill; In context (fill the gap) | Accepted |
+| [0018](#adr-0018--several-learning-languages-per-account-courses) | 2026-12-09 | Several learning languages per account (courses) | Accepted |
 
 ---
 
 ## ADR-0001 — v1 foundation
-- **Status:** Accepted (2026-07-02).
+- **Status:** Accepted (2026-07-02). "1 learning language" is superseded by ADR-0018.
 - **Context:** the DanishLearner POC (Razor Pages, SQLite, single user) proved the idea. A hosted, multi-user, language-generic rewrite was needed.
 - **Decision:** the 17 locked decisions in `CLAUDE.md` → "Confirmed decisions":
   - multi-user accounts
@@ -402,3 +406,48 @@
 - **Links:** spec §3.9, FR-R2, §5.6, §6; design record `fill-the-gap.md`;
   `Api/Services/ContextSentenceService.cs`, `Core/ContextSentenceShaper.cs`,
   `frontend/src/app/features/study/context-study.component.ts`.
+
+## ADR-0018 — Several learning languages per account (courses)
+- **Status:** Accepted (2026-12-09). Supersedes "1 learning language + N known languages" in
+  ADR-0001 (`CLAUDE.md` decision #2).
+- **Context:**
+  - One account learned one language. Words already carried their language (`Word.LanguageCode`),
+    so switching the learning language in Settings hid one dictionary and showed another.
+  - Known languages were per user, though. Learning Danish from English and Ukrainian and English
+    from Ukrainian meant re-editing them on every switch.
+  - A second account would work without code. But the phone PWA holds one session, there would be
+    no shared view, and words could never move between accounts.
+- **Decision:**
+  - **A `Course` per learning language:** known languages, a daily new-word limit and an order.
+    The first course is the **primary**. Desired retention, maximum interval and FSRS weights stay
+    per user: they describe one memory.
+  - **The client names the course in every request** (`X-Learning-Language`), and a request
+    without it gets the primary. This was chosen over an "active course" stored on the server.
+    Token clients keep writing to the primary without a change, and devices and tabs never switch
+    each other.
+  - An unknown code is a 400 (ProblemDetails `type` `unknown-course`), never an implicit course.
+  - **Operations on one existing word use the word's own course;** a removed course's words are
+    hidden (404).
+  - **No mixed sessions:** a Ukrainian prompt in Produce would not say which language to answer in.
+  - **The primary goal is a hint, never a block:**
+    - the primary comes first on the home page and is the default course;
+    - a secondary course starts at 5 new words a day;
+    - the dashboard of a secondary course names the primary's due cards.
+  - **Tags stay shared;** their list and counts are per course.
+  - **English cards:** "to" on every verb and bare nouns (`record` ≠ `to record`), British IPA
+    and voice, an empty gender for languages without grammatical gender, and Ukrainian
+    translations only (no English definitions).
+- **Consequences:**
+  - About 40 reads of the learning language now go through `CourseService`. The old
+    `UserSettings` columns stay one release as shadow properties with database defaults, so a
+    rollback still finds them. A follow-up release drops them.
+  - Two courses mean up to six study queues a day. The per-course limit and the hint are the only
+    levers.
+  - A shared link opens in the device's course unless it carries `?lang=xx`. A `?lang=` link to
+    the page already open is ignored.
+  - Haiku's Ukrainian meanings for less common English words are sometimes loose. Improve fixes
+    a card.
+  - The In context slip rule still accepts one-letter near misses (`adopt` for `adapt`).
+- **Links:** spec FR-S1–S10, FR-W2, §4.1, §6, §7; design record `multi-language.md`;
+  `Api/Services/CourseService.cs`, `Api/Controllers/CoursesController.cs`,
+  `frontend/src/app/core/course.service.ts`, `frontend/src/app/core/course.interceptor.ts`.

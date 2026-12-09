@@ -15,10 +15,13 @@ public static partial class TermNormalizer
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["da"] = ["en", "et", "at"],
+            // English cards put "to" on verbs only ("to record"); nouns stay bare (design record
+            // multi-language.md), so the noun and the verb are separate cards.
+            ["en"] = ["to"],
         };
 
     /// <summary>True when the language has a particle table, i.e. its citation forms carry an
-    /// article / infinitive marker ("en aftale", "at spise").</summary>
+    /// article / infinitive marker ("en aftale", "at spise", "to record").</summary>
     public static bool HasParticles(string languageCode) => Particles.ContainsKey(languageCode);
 
     public static string Normalize(string htmlTerm) => PlainText(htmlTerm).ToLowerInvariant();

@@ -297,8 +297,6 @@ public class WordsCrudTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
     private static async Task UpdateSettingsAsync(HttpClient client, string learning, string[] known)
     {
-        var response = await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = learning, knownLanguages = known, dailyNewLimit = 20 });
-        response.EnsureSuccessStatusCode();
+        await client.UseCourseAsync(learning, known);
     }
 }

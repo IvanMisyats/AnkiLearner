@@ -35,7 +35,7 @@ hosted). Reuse the POC's **domain logic and research**, not its delivery mechani
 | # | Decision | Choice |
 |---|----------|--------|
 | 1 | Users | **Multi-user accounts** (registration + login, per-user data isolation) |
-| 2 | Language model | **1 target language + multiple known languages** per user (settings) |
+| 2 | Language model | **One or more learning languages (courses)**, each with its own known languages; the first is primary (ADR-0018, superseding "1 target language") |
 | 3 | Anki import | **`.apkg` import in v1** (native C# parser; Anki decks → tags) |
 | 4 | Add-word AI | **Rich AI lookup via Claude Haiku**, behind a provider interface |
 | 5 | API key | **Server-level key** (operator-provided env/config); AI degrades gracefully if absent |
@@ -95,9 +95,12 @@ AnkiLearner/                  # repo root
 
 ## Core domain (summary — full schema in the spec)
 
-- **User** (Identity) ── 1:1 ── **UserSettings** (`LearningLanguage`, `KnownLanguages[]`, limits).
-- **Word** (owned by user): `LanguageCode` (the word's target language — switching the learning
-  language hides, never deletes), target `Term` (HTML), `Transcription`, `PartOfSpeech`, `Notes`,
+- **User** (Identity) ── 1:1 ── **UserSettings** (scheduler settings: retention, max interval, FSRS weights).
+- **User** ── 1:N ── **Course** (`LanguageCode`, `KnownLanguages[]`, `DailyNewLimit`, `Position`; lowest = primary).
+  A request names its course in the `X-Learning-Language` header (none = primary); use
+  `CourseService.ResolveAsync`, never a learning language from settings.
+- **Word** (owned by user): `LanguageCode` (the word's course — removing a course hides its
+  words, never deletes them), target `Term` (HTML), `Transcription`, `PartOfSpeech`, `Notes`,
   `Example` (target lang), timestamps.
 - **WordTranslation**: per known language `{ LanguageCode, Text (HTML), ExampleTranslation }`;
   unique per `(WordId, LanguageCode)`.
@@ -202,6 +205,16 @@ ahead by `POST /api/study/in-context/prepare` (Opus 5.5 at medium effort via `An
 quality over price; paced per user), never while
 serving a card. The test host has no AI by default. Spec §3.9; design record
 `docs/decisions/fill-the-gap.md`.
+
+**Several learning languages** (2026-12-09, merged; not yet deployed): a
+`Course` per learning language (known languages, new-word limit, order; the first is primary), chosen
+per request by the `X-Learning-Language` header, so token clients without it keep the primary
+(ADR-0018). Single-word operations use the word's own course; a removed course's words are hidden.
+Frontend: `CourseService` (per-tab course, remembered per device), an interceptor, a toolbar
+switcher, one Learn card per course on Home, and a "N Danish cards due" hint in a secondary course.
+English cards: "to" on verbs, bare nouns, British IPA and voice, no gender. The old `UserSettings`
+language columns stay one release as shadow properties. Design record:
+`docs/decisions/multi-language.md`.
 
 ## How to run
 

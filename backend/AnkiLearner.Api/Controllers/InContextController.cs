@@ -14,7 +14,7 @@ namespace AnkiLearner.Api.Controllers;
 [Route("api/study/in-context")]
 [Authorize]
 public class InContextController(
-    ContextSentenceService sentences, ICurrentUser currentUser, AppDbContext db) : ControllerBase
+    ContextSentenceService sentences, CourseService courses, ICurrentUser currentUser, AppDbContext db) : ControllerBase
 {
     /// <summary>Writes sentences for the next few In context cards, at most one AI call. The UI
     /// fires it without waiting (dashboard load, after each card); it returns when done. Does
@@ -24,7 +24,8 @@ public class InContextController(
     {
         // Not the request's token: nobody waits on this, and an answer already paid for is worth
         // saving even if the page was closed meanwhile. The AI call has its own time limit.
-        await sentences.PrepareAsync(currentUser.UserId, CancellationToken.None);
+        var course = await courses.ResolveAsync(currentUser.UserId, CancellationToken.None);
+        await sentences.PrepareAsync(currentUser.UserId, course, CancellationToken.None);
         return NoContent();
     }
 

@@ -172,28 +172,49 @@ public class ClaudeLookupProvider : IWordLookupProvider
     {
         if (!TermNormalizer.HasParticles(targetLanguage))
             return "term: the lemma (base/dictionary form)";
+        if (OnlyVerbsTakeParticle(targetLanguage))
+            return """term: the dictionary citation form — every verb with "to", also when the input has none ("adapt" → "to adapt", "give up" → "to give up"); nouns and every other word as the bare lemma, with no article ("record", "agreement")""";
 
         var examples = targetLanguage == "da" ? """ (Danish: "en aftale", "et minde", "at spise")""" : "";
         return $"term: the dictionary citation form — nouns with their indefinite article and verbs with the infinitive marker{examples}";
     }
 
+    /// <summary>English cards put "to" on verbs, and no article on nouns: an English article
+    /// carries no gender, so it would only add noise. Other particle languages (Danish) mark both.</summary>
+    private static bool OnlyVerbsTakeParticle(string targetLanguage) => targetLanguage == "en";
+
+    /// <summary>Languages without grammatical gender: their nouns get an empty gender, not an
+    /// article ("a/an") passed off as one.</summary>
+    private static readonly HashSet<string> NoGrammaticalGender =
+        ["en", "et", "fi", "hu", "id", "ja", "ko", "th", "tr", "vi", "zh"];
+
+    /// <summary>The pronunciation the IPA follows, for languages with more than one standard.
+    /// The app's speech voice prefers the same one (speech.service.ts).</summary>
+    private static readonly Dictionary<string, string> IpaVariant = new() { ["en"] = "British (RP)" };
+
     /// <summary>The card fields both prompts describe the same way.</summary>
     private static string HeadwordFields(string targetLanguage)
     {
         var target = LanguageCatalog.DisplayName(targetLanguage);
-        var ipaOf = TermNormalizer.HasParticles(targetLanguage)
-            ? $"the {target} word itself (no article or infinitive marker)"
-            : $"the {target} term";
+        var ipaOf = OnlyVerbsTakeParticle(targetLanguage)
+            ? $"""the {target} term without "to" (for "to record": [rɪˈkɔːd])"""
+            : TermNormalizer.HasParticles(targetLanguage)
+                ? $"the {target} word itself (no article or infinitive marker)"
+                : $"the {target} term";
         // Danish examples only where they are true.
         var danish = targetLanguage == "da";
         var ipaExample = danish ? ", e.g. [ˈhunˀ]" : ", in square brackets";
+        var ipaVariant = IpaVariant.TryGetValue(targetLanguage, out var variant) ? $" in {variant} pronunciation" : "";
         var genderExample = danish ? """ (for example "en" or "et")""" : "";
+        var gender = NoGrammaticalGender.Contains(targetLanguage)
+            ? $"always an empty string: {target} has no grammatical gender"
+            : $"for nouns, the article or gender marker used in {target}{genderExample}; otherwise an empty string";
 
         return $"""
             - {CitationFormRule(targetLanguage)}
-            - transcription: IPA phonetic transcription of {ipaOf}{ipaExample}
+            - transcription: IPA phonetic transcription of {ipaOf}{ipaVariant}{ipaExample}
             - part_of_speech: e.g. noun, verb, adjective, adverb, preposition, expression
-            - gender: for nouns, the article or gender marker used in {target}{genderExample}; otherwise an empty string
+            - gender: {gender}
             """;
     }
 
@@ -229,7 +250,12 @@ public class ClaudeLookupProvider : IWordLookupProvider
         // Danish examples only where they are true.
         var danish = targetLanguage == "da";
         var ambiguousExample = danish ? """ (like "gift" or "barn")""" : "";
-        var homographExample = danish ? """ (like "gift" and "en gift")""" : "";
+        var homographExample = targetLanguage switch
+        {
+            "da" => """ (like "gift" and "en gift")""",
+            "en" => """ (like "record" and "to record")""",
+            _ => "",
+        };
 
         return $"""
             You are a {target} dictionary and translator for a learner who knows: {known}.
@@ -260,10 +286,20 @@ public class ClaudeLookupProvider : IWordLookupProvider
         var codes = string.Join(", ", knownLanguages);
         var firstKnown = LanguageCatalog.DisplayName(knownLanguages.FirstOrDefault() ?? "en");
         var particles = TermNormalizer.HasParticles(targetLanguage);
-        var missingParticle = particles ? "a noun without its article or a verb without its infinitive marker, " : "";
-        var fixableForm = particles ? "article, infinitive marker, capitalization" : "base form, capitalization";
-        // Danish examples only where they are true.
-        var homographExample = targetLanguage == "da" ? """ (like "sund", healthy, and "et sund", a strait)""" : "";
+        var verbsOnly = OnlyVerbsTakeParticle(targetLanguage);
+        var missingParticle = !particles ? ""
+            : verbsOnly ? """a verb without "to" or a noun with an article, """
+            : "a noun without its article or a verb without its infinitive marker, ";
+        var fixableForm = !particles ? "base form, capitalization"
+            : verbsOnly ? "\"to\" on verbs, no article on nouns, capitalization"
+            : "article, infinitive marker, capitalization";
+        // Danish (or English) examples only where they are true.
+        var homographExample = targetLanguage switch
+        {
+            "da" => """ (like "sund", healthy, and "et sund", a strait)""",
+            "en" => """ (like "record", a noun, and "to record", a verb)""",
+            _ => "",
+        };
 
         return $"""
             You are a {target} dictionary editor for a learner who knows: {known}.
@@ -290,11 +326,19 @@ public class ClaudeLookupProvider : IWordLookupProvider
         var reads = LanguageCatalog.DisplayName(translationLanguage);
         // Danish examples only where they are true.
         var danish = targetLanguage == "da";
-        var formsExample = danish
-            ? """ (Danish: "en aftale" → aftale, aftalen, aftaler, aftalerne; "at vaske" → vaske, vasker, vaskede, vasket, vask, vaskes; "at gå" → gå, går, gik, gået; "stor" → stor, stort, store, større, størst, største)"""
-            : "";
+        var formsExample = targetLanguage switch
+        {
+            "da" => """ (Danish: "en aftale" → aftale, aftalen, aftaler, aftalerne; "at vaske" → vaske, vasker, vaskede, vasket, vask, vaskes; "at gå" → gå, går, gik, gået; "stor" → stor, stort, store, større, størst, største)""",
+            "en" => """ (English: "to record" → record, records, recorded, recording; "to give up" → give up, gives up, gave up, given up, giving up; "mouse" → mouse, mice; "big" → big, bigger, biggest)""",
+            _ => "",
+        };
         var wordPartExample = danish ? """ (like "lyse-")""" : "";
-        var splitExample = danish ? """ (Danish: in "Hun tog sin bror med", the answer for "at tage med" is "tog")""" : "";
+        var splitExample = targetLanguage switch
+        {
+            "da" => """ (Danish: in "Hun tog sin bror med", the answer for "at tage med" is "tog")""",
+            "en" => """ (English: in "She gave it up", the answer for "to give up" is "gave")""",
+            _ => "",
+        };
 
         return $"""
             You write fill-in-the-gap exercises in {target} for an intermediate learner who reads {reads}.

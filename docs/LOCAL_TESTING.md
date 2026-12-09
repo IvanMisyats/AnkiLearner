@@ -36,7 +36,9 @@ quality.
   `sqlite3.connect('file:///C:/Projects/DanishLearner/src/danish.db?mode=ro', uri=True)`.
 - **Flow:**
   1. `POST /api/auth/register` a throwaway user.
-  2. `PUT /api/settings` with `{ learningLanguage: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }`.
+  2. `PUT /api/courses/da` with `{ knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }` (a new
+     account starts with a Danish course). For another language, `POST /api/courses` with its
+     `languageCode`, and send `X-Learning-Language: <code>` on the calls that follow.
   3. Call the endpoint for each row, about 4 at a time.
   4. Print the cards and the latency.
 - Start Python scripts with `sys.stdout.reconfigure(encoding='utf-8')`, because the console

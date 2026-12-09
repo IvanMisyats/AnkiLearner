@@ -16,9 +16,7 @@ describe('HomeComponent', () => {
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
-      learningLanguage: 'da',
-      knownLanguages: ['en', 'uk'],
-      dailyNewLimit: 20,
+      courses: [{ languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
       maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
     });
   });
@@ -51,7 +49,7 @@ describe('HomeComponent', () => {
       { exercise: 'KnownToTarget', due: 5, new: 2, reviewedToday: 9 },
     ]);
 
-    expect(fixture.componentInstance.backlog()).toEqual({ due: 12, new: 5 });
+    expect(fixture.componentInstance.learnCards()[0].backlog).toEqual({ due: 12, new: 5 });
     expect(text(fixture)).toContain('12 due');
     expect(text(fixture)).toContain('5 new');
     expect(text(fixture)).not.toContain('Nothing due');
@@ -95,6 +93,36 @@ describe('HomeComponent', () => {
     const fixture = await render([]);
     const links = Array.from(fixture.nativeElement.querySelectorAll('a')) as HTMLAnchorElement[];
 
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/translate', '/study']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/translate', '/study?lang=da']);
+  });
+
+  it('shows one Learn card per language, primary first, each with its own counts', async () => {
+    TestBed.inject(AuthService).settings.set({
+      courses: [
+        { languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 },
+        { languageCode: 'en', knownLanguages: ['uk'], dailyNewLimit: 5 },
+      ],
+      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+    });
+    const fixture = TestBed.createComponent(HomeComponent);
+    fixture.detectChanges();
+    // Each course's counts are asked for in that course, never summed across languages.
+    http.expectOne((r) => r.url === '/api/study/counts' && r.headers.get('X-Learning-Language') === 'da')
+      .flush([{ exercise: 'TargetToKnown', due: 12, new: 3, reviewedToday: 0 }]);
+    http.expectOne((r) => r.url === '/api/study/counts' && r.headers.get('X-Learning-Language') === 'en')
+      .flush([{ exercise: 'TargetToKnown', due: 4, new: 5, reviewedToday: 0 }]);
+    http.expectOne('/api/lookup/status').flush({ available: true, provider: 'claude' });
+    http.expectOne('/api/languages').flush([
+      { code: 'da', name: 'Danish' }, { code: 'en', name: 'English' }, { code: 'uk', name: 'Ukrainian' },
+    ]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const titles = Array.from(fixture.nativeElement.querySelectorAll('.title')) as HTMLElement[];
+    expect(titles.map((t) => t.textContent?.trim())).toEqual(['Translate', 'Learn Danish', 'Learn English']);
+    expect(text(fixture)).toContain('12 due');
+    expect(text(fixture)).toContain('4 due');
+    const links = Array.from(fixture.nativeElement.querySelectorAll('a')) as HTMLAnchorElement[];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/translate', '/study?lang=da', '/study?lang=en']);
   });
 });

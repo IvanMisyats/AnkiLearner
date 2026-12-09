@@ -19,7 +19,7 @@ public record LookupStatusResponse(bool Available, string Provider);
 public class LookupController(
     IWordLookupProvider provider,
     ICurrentUser currentUser,
-    SettingsService settingsService,
+    CourseService courses,
     ExistingWordFinder existingWords,
     ILogger<LookupController> logger) : ControllerBase
 {
@@ -36,11 +36,11 @@ public class LookupController(
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "AI lookup is not configured on this server.");
 
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
+        var course = await courses.ResolveAsync(currentUser.UserId, ct);
         try
         {
             return await provider.LookupAsync(
-                request.Term, settings.LearningLanguage, settings.KnownLanguages, ct);
+                request.Term, course.LanguageCode, course.KnownLanguages, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -65,9 +65,16 @@ public class LookupController(
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "AI lookup is not configured on this server.");
 
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var learning = settings.LearningLanguage;
-        var known = settings.KnownLanguages;
+        // An existing word is improved in its own course; text not yet saved, in the request's.
+        Core.Entities.Course course;
+        if (request.ExcludeWordId is { } id)
+        {
+            if (await courses.ForWordAsync(currentUser.UserId, id, ct) is not { } own) return NotFound();
+            course = own;
+        }
+        else course = await courses.ResolveAsync(currentUser.UserId, ct);
+        var learning = course.LanguageCode;
+        var known = course.KnownLanguages;
 
         var input = new ImproveInput(
             WordImprover.ToPlainText(request.Term),

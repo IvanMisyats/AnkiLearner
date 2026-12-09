@@ -26,7 +26,8 @@ public record ImportCommitRequest(
 public record ImportCommitResponse(int Imported, int StatesImported, int HistoryCards = 0, int HistoryReviews = 0);
 
 /// <summary>Parsed upload staged between the preview and commit steps (spec FR-I3).</summary>
-internal sealed record StagedImport(Guid UserId, ApkgParseResult Result);
+/// <param name="LanguageCode">The course the upload was previewed in; the commit imports into it.</param>
+internal sealed record StagedImport(Guid UserId, string LanguageCode, ApkgParseResult Result);
 
 [ApiController]
 [Route("api/import")]
@@ -34,7 +35,7 @@ internal sealed record StagedImport(Guid UserId, ApkgParseResult Result);
 public class ImportController(
     AppDbContext db,
     ICurrentUser currentUser,
-    SettingsService settingsService,
+    CourseService courses,
     IContentSanitizer sanitizer,
     IMemoryCache cache,
     IConfiguration config,
@@ -53,6 +54,7 @@ public class ImportController(
         if (file is null || file.Length == 0 || file.Length > maxBytes)
             return Problem(statusCode: StatusCodes.Status400BadRequest,
                 title: $"The file must be between 1 byte and {maxBytes / (1024 * 1024)} MB.");
+        var course = await courses.ResolveAsync(currentUser.UserId, ct);
 
         ApkgParseResult result;
         try
@@ -71,11 +73,11 @@ public class ImportController(
         }
 
         var importId = Guid.NewGuid().ToString("N");
-        cache.Set($"import:{importId}", new StagedImport(currentUser.UserId, result), StagingLifetime);
+        cache.Set($"import:{importId}", new StagedImport(currentUser.UserId, course.LanguageCode, result), StagingLifetime);
 
         // Count duplicates against the dictionary AND within the file itself, so the
         // preview matches what a default commit will actually import.
-        var existing = await ExistingNormalizedTermsAsync(ct);
+        var existing = await ExistingNormalizedTermsAsync(course.LanguageCode, ct);
         var seen = new HashSet<string>(existing);
         var duplicates = 0;
         foreach (var note in result.Notes)
@@ -83,8 +85,7 @@ public class ImportController(
             var normalized = TermNormalizer.Normalize(note.Front);
             if (!seen.Add(normalized)) duplicates++;
         }
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var existingWithHistory = (await HistoryMatchesAsync(result, settings, ct))
+        var existingWithHistory = (await HistoryMatchesAsync(result, course.LanguageCode, ct))
             .Select(m => m.WordId).Distinct().Count();
 
         return new ImportPreviewResponse(
@@ -123,12 +124,15 @@ public class ImportController(
         StagedImport staged, ImportCommitRequest request, CancellationToken ct)
     {
 
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
+        var course = await courses.FindAsync(currentUser.UserId, staged.LanguageCode, ct);
+        if (course is null)
+            return Problem(statusCode: StatusCodes.Status404NotFound,
+                title: "The language this import was for has been removed. Upload the file again.");
         if (request.HistoryOnly)
-            return await CommitHistoryOnlyAsync(staged.Result, settings, ct);
+            return await CommitHistoryOnlyAsync(staged.Result, course.LanguageCode, ct);
 
-        var primaryLanguage = settings.KnownLanguages.FirstOrDefault() ?? "en";
-        var existing = await ExistingNormalizedTermsAsync(ct);
+        var primaryLanguage = course.KnownLanguages.FirstOrDefault() ?? "en";
+        var existing = await ExistingNormalizedTermsAsync(course.LanguageCode, ct);
         var tagCache = await db.Tags
             .Where(t => t.UserId == currentUser.UserId)
             .ToDictionaryAsync(t => t.Name, t => t, StringComparer.OrdinalIgnoreCase, ct);
@@ -150,7 +154,7 @@ public class ImportController(
             var word = new Word
             {
                 UserId = currentUser.UserId,
-                LanguageCode = settings.LearningLanguage,
+                LanguageCode = course.LanguageCode,
                 Term = term,
                 TermNormalized = normalized,
                 CreatedAt = now,
@@ -202,11 +206,11 @@ public class ImportController(
     /// then sets FSRS up again from it.
     /// </summary>
     private async Task<ActionResult<ImportCommitResponse>> CommitHistoryOnlyAsync(
-        ApkgParseResult result, UserSettings settings, CancellationToken ct)
+        ApkgParseResult result, string languageCode, CancellationToken ct)
     {
         var historyCards = 0;
         var historyReviews = 0;
-        foreach (var (wordId, exercise, card) in await HistoryMatchesAsync(result, settings, ct))
+        foreach (var (wordId, exercise, card) in await HistoryMatchesAsync(result, languageCode, ct))
         {
             foreach (var row in HistoryRows(card, exercise))
             {
@@ -243,11 +247,11 @@ public class ImportController(
     /// history yet; a term shared by several words is ambiguous and skipped.
     /// </summary>
     private async Task<List<(Guid WordId, ExerciseType Exercise, ApkgCard Card)>> HistoryMatchesAsync(
-        ApkgParseResult result, UserSettings settings, CancellationToken ct)
+        ApkgParseResult result, string languageCode, CancellationToken ct)
     {
         // Existing words by normalized term; a term shared by several words is ambiguous — skipped.
         var words = (await db.Words
-                .Where(w => w.UserId == currentUser.UserId && w.LanguageCode == settings.LearningLanguage)
+                .Where(w => w.UserId == currentUser.UserId && w.LanguageCode == languageCode)
                 .Select(w => new { w.Id, w.TermNormalized })
                 .ToListAsync(ct))
             .GroupBy(w => w.TermNormalized)
@@ -390,11 +394,10 @@ public class ImportController(
         return tag;
     }
 
-    private async Task<HashSet<string>> ExistingNormalizedTermsAsync(CancellationToken ct)
+    private async Task<HashSet<string>> ExistingNormalizedTermsAsync(string languageCode, CancellationToken ct)
     {
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
         var terms = await db.Words
-            .Where(w => w.UserId == currentUser.UserId && w.LanguageCode == settings.LearningLanguage)
+            .Where(w => w.UserId == currentUser.UserId && w.LanguageCode == languageCode)
             .Select(w => w.TermNormalized)
             .ToListAsync(ct);
         return [.. terms];

@@ -76,6 +76,24 @@ describe('SpeechService', () => {
     expect(synth.spoken).toEqual([expect.objectContaining({ text: 'en hund', lang: 'da-DK', voice: danish })]);
   });
 
+  it('reads English in a British voice when there is one, as the cards\' IPA is British', () => {
+    const british = { lang: 'en_GB', name: 'British' };
+    synth.voices = [{ lang: 'en-US', name: 'American' }, british];
+
+    TestBed.inject(SpeechService).speak('to record', 'en');
+
+    expect(synth.spoken).toEqual([expect.objectContaining({ voice: british })]);
+  });
+
+  it('reads English in any English voice when there is no British one', () => {
+    const american = { lang: 'en-US', name: 'American' };
+    synth.voices = [american];
+
+    TestBed.inject(SpeechService).speak('to record', 'en');
+
+    expect(synth.spoken).toEqual([expect.objectContaining({ voice: american })]);
+  });
+
   it('reads nothing for an empty word', () => {
     TestBed.inject(SpeechService).speak('<br>', 'da');
     expect(synth.spoken).toEqual([]);

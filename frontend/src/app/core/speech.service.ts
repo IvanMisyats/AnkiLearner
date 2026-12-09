@@ -40,7 +40,13 @@ export class SpeechService {
     if (!synth || !text) return;
 
     const code = normalizeLanguage(language);
-    const voice = synth.getVoices().find((v) => matches(normalizeLanguage(v.lang), code)) ?? null;
+    const voices = synth.getVoices();
+    // The preferred variant first (British English), else any voice for the language.
+    const preferred = PREFERRED_VARIANT[code];
+    const voice =
+      (preferred ? voices.find((v) => normalizeLanguage(v.lang) === preferred) : undefined) ??
+      voices.find((v) => matches(normalizeLanguage(v.lang), code)) ??
+      null;
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.voice = voice;
     utterance.lang = voice?.lang ?? language;
@@ -48,6 +54,13 @@ export class SpeechService {
     synth.speak(utterance);
   }
 }
+
+/**
+ * The accent to read a language in when the device has several: the one its cards' IPA follows
+ * (the AI prompts ask for British pronunciation of English, see ClaudeLookupProvider.IpaVariant).
+ * `Record<string, string>` is a plain dictionary type, like C#'s Dictionary<string, string>.
+ */
+const PREFERRED_VARIANT: Record<string, string> = { en: 'en-gb' };
 
 /** "da_DK" (some Android builds use the underscore) → "da-dk". */
 function normalizeLanguage(language: string): string {

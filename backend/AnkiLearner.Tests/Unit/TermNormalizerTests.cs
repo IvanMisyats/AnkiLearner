@@ -8,9 +8,25 @@ public class TermNormalizerTests
     [InlineData("da", true)]
     [InlineData("DA", true)]
     [InlineData("de", false)]
-    [InlineData("en", false)]
+    [InlineData("en", true)]
     public void HasParticles_OnlyForLanguagesWithATable(string language, bool expected) =>
         Assert.Equal(expected, TermNormalizer.HasParticles(language));
+
+    [Theory]
+    [InlineData("to record", "record")]
+    [InlineData("To give up", "give up")]
+    [InlineData("together", "together")] // "to" only as a word of its own
+    [InlineData("to", "to")]
+    [InlineData("a record", "a record")] // English nouns carry no article: nothing to strip
+    public void MatchKey_English_IgnoresOnlyTheInfinitiveTo(string term, string expected) =>
+        Assert.Equal(expected, TermNormalizer.MatchKey(term, "en"));
+
+    [Fact]
+    public void MatchCandidates_English_FindTheVerbFromTheBareWord_AndBack()
+    {
+        Assert.Equal(["record", "to record"], TermNormalizer.MatchCandidates("record", "en"));
+        Assert.Equal(["record", "to record"], TermNormalizer.MatchCandidates("to record", "en"));
+    }
 
     [Theory]
     [InlineData("en aftale", "aftale")]

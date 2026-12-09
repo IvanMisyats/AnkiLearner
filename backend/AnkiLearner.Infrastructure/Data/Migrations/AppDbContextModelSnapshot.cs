@@ -72,6 +72,36 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
                     b.ToTable("ContextSentences");
                 });
 
+            modelBuilder.Entity("AnkiLearner.Core.Entities.Course", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("LanguageCode")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DailyNewLimit")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<List<string>>("KnownLanguages")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId", "LanguageCode");
+
+                    b.ToTable("Courses");
+                });
+
             modelBuilder.Entity("AnkiLearner.Core.Entities.ReviewLogEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -243,7 +273,9 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("DailyNewLimit")
-                        .HasColumnType("integer");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(20);
 
                     b.Property<double>("DesiredRetention")
                         .HasColumnType("double precision");
@@ -252,13 +284,16 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
                         .HasColumnType("double precision[]");
 
                     b.PrimitiveCollection<List<string>>("KnownLanguages")
-                        .IsRequired()
-                        .HasColumnType("text[]");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("'{en}'");
 
                     b.Property<string>("LearningLanguage")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("da");
 
                     b.Property<int>("MaxIntervalDays")
                         .HasColumnType("integer");
@@ -660,6 +695,15 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Word");
+                });
+
+            modelBuilder.Entity("AnkiLearner.Core.Entities.Course", b =>
+                {
+                    b.HasOne("AnkiLearner.Infrastructure.Identity.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AnkiLearner.Core.Entities.ReviewLogEntry", b =>

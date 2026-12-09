@@ -27,6 +27,14 @@
   flex: 1;
 }
 
+// The language switcher ("DA"): a compact text button, so it fits next to the nav on a phone.
+.course {
+  flex: none;
+  min-width: 44px;
+  font-weight: 600;
+  --mat-button-text-horizontal-padding: 8px;
+}
+
 main {
   flex: 1;
   overflow-y: auto;

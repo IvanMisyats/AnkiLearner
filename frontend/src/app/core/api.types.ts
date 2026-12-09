@@ -1,15 +1,48 @@
 // TypeScript mirrors of the backend API contracts (backend/AnkiLearner.Api/Contracts).
 // Property names are camelCase because ASP.NET Core serializes JSON that way.
 
+/** The request header that names the course a call works in (the server's
+ *  CourseService.HeaderName). Without it the server uses the primary course. */
+export const COURSE_HEADER = 'X-Learning-Language';
+
+/** The ProblemDetails `type` of a 400 for a course the user doesn't have (anymore). */
+export const UNKNOWN_COURSE_PROBLEM = 'unknown-course';
+
 export interface UserDto {
   id: string;
   email: string;
 }
 
-export interface SettingsDto {
-  learningLanguage: string;
+/**
+ * One language the user learns (a "course"), with the languages its cards are explained in.
+ * The first course in a list is the primary one.
+ */
+export interface CourseDto {
+  languageCode: string;
+  /** Ordered; the first is the main translation language. Never contains languageCode. */
+  knownLanguages: string[];
+  /** New words per day per exercise; 0 = unlimited. */
+  dailyNewLimit: number;
+}
+
+/** POST /api/courses. Without a limit the server uses the secondary-course default (5). */
+export interface CreateCourseRequest {
+  languageCode: string;
+  knownLanguages: string[];
+  dailyNewLimit?: number;
+}
+
+/** PUT /api/courses/{code}. */
+export interface UpdateCourseRequest {
   knownLanguages: string[];
   dailyNewLimit: number;
+}
+
+// The server also still sends learningLanguage, knownLanguages and dailyNewLimit (the primary
+// course, for old clients). They are left out here so nothing uses them: use `courses`.
+export interface SettingsDto {
+  /** The user's learning languages, primary first; never empty. */
+  courses: CourseDto[];
   /** Ceiling on the SRS interval, in days. */
   maxIntervalDays: number;
   /** FSRS: target chance of remembering a card when it comes due, 0.70–0.97. */
@@ -18,11 +51,9 @@ export interface SettingsDto {
   fsrsWeights: number[] | null;
 }
 
-/** PUT /api/settings. The FSRS fields are optional: left out = unchanged on the server. */
+/** PUT /api/settings: the per-user scheduler settings. The FSRS fields are optional: left out =
+ *  unchanged on the server. Languages and limits are per course (CoursesApi). */
 export interface UpdateSettingsRequest {
-  learningLanguage: string;
-  knownLanguages: string[];
-  dailyNewLimit: number;
   maxIntervalDays: number;
   desiredRetention?: number;
   /** [] = back to the default weights. */
@@ -96,7 +127,10 @@ export interface DuplicateCheckResponse {
 export interface TagDto {
   id: string;
   name: string;
+  /** Words of the current course with this tag. */
   count: number;
+  /** Words of every course with this tag: what deleting it touches. */
+  totalCount: number;
 }
 
 export interface LookupStatusResponse {

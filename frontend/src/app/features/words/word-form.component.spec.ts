@@ -59,9 +59,7 @@ describe('WordFormComponent — progress actions and lookup', () => {
     http = TestBed.inject(HttpTestingController);
     // Read while the form is built, so it must be set before the component is created.
     TestBed.inject(AuthService).settings.set({
-      learningLanguage: 'da',
-      knownLanguages: ['en'],
-      dailyNewLimit: 20,
+      courses: [{ languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 }],
       maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
     });
   });
@@ -212,9 +210,7 @@ describe('WordFormComponent — Improve', () => {
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
-      learningLanguage: 'da',
-      knownLanguages: ['en', 'uk'],
-      dailyNewLimit: 20,
+      courses: [{ languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
       maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
     });
   });
@@ -390,6 +386,45 @@ describe('WordFormComponent — Improve', () => {
     expect(harness.routeNativeElement!.textContent).toContain('Use for this word');
   });
 
+  it("edits a word of another language with that language's fields, whatever this tab's is", async () => {
+    TestBed.inject(AuthService).settings.set({
+      courses: [
+        { languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 },
+        { languageCode: 'en', knownLanguages: ['uk'], dailyNewLimit: 5 },
+      ],
+      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+    });
+    const english = {
+      ...sund, term: 'to record', languageCode: 'en',
+      translations: [{ languageCode: 'uk', text: 'записувати', exampleTranslation: null }],
+    };
+    const { component, harness } = await render(english);
+    // Tag suggestions come from the word's course too.
+    http.expectOne((r) => r.url === '/api/tags' && r.headers.get('X-Learning-Language') === 'en')
+      .flush([{ id: 't1', name: 'phrasal', count: 1, totalCount: 1 }]);
+    await harness.fixture.whenStable();
+
+    expect(component.allTags()).toEqual(['phrasal']);
+    expect(component.learningLanguage()).toBe('en');
+    expect(component.translations.controls.map((g) => g.controls.languageCode.value)).toEqual(['uk']);
+    expect(component.form.getRawValue().translations[0].text).toBe('записувати');
+    expect(harness.routeNativeElement!.textContent).toContain('Word or phrase (EN');
+
+    // A word Improve splits off goes into the edited word's language.
+    await improve(component, {
+      cards: [
+        card({ term: 'to record', meanings: { uk: ['записувати'] }, exampleTranslations: { uk: '' } }),
+        card({ term: 'a record', partOfSpeech: 'noun', meanings: { uk: ['запис'] }, exampleTranslations: { uk: '' } }),
+      ],
+    });
+    const done = component.addOther(component.otherCards()[0]);
+    const request = http.expectOne({ url: '/api/words', method: 'POST' });
+    expect(request.request.headers.get('X-Learning-Language')).toBe('en');
+    expect(request.request.body.translations.map((t: { languageCode: string }) => t.languageCode)).toEqual(['uk']);
+    request.flush({ ...english, id: 'w3', term: 'a record' });
+    await done;
+  });
+
   it('drops an Improve answer that arrives after another word was opened', async () => {
     const { component, harness } = await render();
 
@@ -433,9 +468,7 @@ describe('WordFormComponent — queue mode and returnUrl', () => {
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
-      learningLanguage: 'da',
-      knownLanguages: ['en'],
-      dailyNewLimit: 20,
+      courses: [{ languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 }],
       maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
     });
   });

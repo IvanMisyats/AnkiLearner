@@ -7,8 +7,9 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { ImportApi } from '../../core/api.services';
-import { ImportCommitResponse, ImportPreviewResponse } from '../../core/api.types';
+import { ImportApi, SettingsApi } from '../../core/api.services';
+import { ImportCommitResponse, ImportPreviewResponse, Language } from '../../core/api.types';
+import { CourseService } from '../../core/course.service';
 import { NotifyService } from '../../core/notify.service';
 
 /** Anki .apkg import: upload → preview → confirm (spec §3.5). */
@@ -21,6 +22,14 @@ import { NotifyService } from '../../core/notify.service';
   template: `
     <div class="page">
       <h1>Import from Anki</h1>
+      @if (courses.several()) {
+        <!-- An upload goes into the course it was made in, even if the tab switches before
+             the import is confirmed. -->
+        <p class="course-note">
+          Words are imported into <strong>{{ languageName(courses.activeCode() ?? '') }}</strong>.
+          To import into another language, switch at the top first.
+        </p>
+      }
 
       @if (!preview() && !result()) {
         <mat-card appearance="outlined">
@@ -133,6 +142,7 @@ import { NotifyService } from '../../core/notify.service';
   styles: `
     .page { padding: 16px; max-width: 600px; margin: 0 auto; }
     h1 { font-size: 22px; font-weight: 500; }
+    .course-note { color: var(--mat-sys-on-surface-variant); margin: -8px 0 12px; }
     .summary { padding-left: 20px; }
     mat-checkbox { display: block; margin-top: 4px; }
     .history-only { color: var(--mat-sys-on-surface-variant); font-size: 13px; margin: 12px 0 0; }
@@ -146,6 +156,18 @@ import { NotifyService } from '../../core/notify.service';
 export class ImportComponent {
   private readonly importApi = inject(ImportApi);
   private readonly notify = inject(NotifyService);
+  protected readonly courses = inject(CourseService);
+  private readonly languages = signal<Language[]>([]);
+
+  constructor() {
+    firstValueFrom(inject(SettingsApi).languages())
+      .then((languages) => this.languages.set(languages))
+      .catch(() => {});
+  }
+
+  languageName(code: string): string {
+    return this.languages().find((l) => l.code === code)?.name ?? code.toUpperCase();
+  }
 
   readonly preview = signal<ImportPreviewResponse | null>(null);
   readonly result = signal<ImportCommitResponse | null>(null);

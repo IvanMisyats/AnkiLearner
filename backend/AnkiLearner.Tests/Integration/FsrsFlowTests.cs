@@ -139,10 +139,7 @@ public class FsrsFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var unstudiedBefore = await StateAsync(unstudied.Id);
 
         // Retention 0.80 instead of 0.90: the unstudied card's interval gets longer.
-        (await client.PutAsJsonAsync("/api/settings", new
-        {
-            learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 20, desiredRetention = 0.80,
-        })).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync("/api/settings", new { desiredRetention = 0.80 })).EnsureSuccessStatusCode();
 
         var unstudiedAfter = await StateAsync(unstudied.Id);
         Assert.True(unstudiedAfter.IntervalDays > unstudiedBefore.IntervalDays);
@@ -241,8 +238,7 @@ public class FsrsFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
     public async Task WithNoDailyLimit_DueReviewsComeBeforeNewWords()
     {
         var (client, _) = await NewUserAsync();
-        (await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 0 })).EnsureSuccessStatusCode();
+        await client.UseCourseAsync("da", ["en"], dailyNewLimit: 0);
         var old = await CreateWordAsync(client, "gammel", "old");
         await SeedMemoryStateAsync(old.Id, stability: 10, DateTime.UtcNow.AddDays(-40));
         await CreateWordAsync(client, "ny", "new");
@@ -266,8 +262,7 @@ public class FsrsFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal("ny", next.Card.Prompt);
 
         // With the daily limit used up, the due card comes next.
-        (await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 1 })).EnsureSuccessStatusCode();
+        await client.UseCourseAsync("da", ["en"], dailyNewLimit: 1);
         await GradeAsync(client, next.Card.Word.Id, "Good");
         var afterLimit = await (await client.GetAsync("/api/study/next?exercise=TargetToKnown")).ReadAsAsync<NextDto>();
         Assert.Equal("gammel", afterLimit.Card!.Prompt);
@@ -278,8 +273,7 @@ public class FsrsFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
     public async Task DueCards_ComeHighestRecallFirst()
     {
         var (client, _) = await NewUserAsync();
-        (await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "en" }, dailyNewLimit = 0 })).EnsureSuccessStatusCode();
+        await client.UseCourseAsync("da", ["en"], dailyNewLimit: 0);
         var now = DateTime.UtcNow;
         var forgotten = await CreateWordAsync(client, "glemt", "forgotten");
         var justDue = await CreateWordAsync(client, "frisk", "fresh");

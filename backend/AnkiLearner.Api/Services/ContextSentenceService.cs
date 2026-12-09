@@ -17,7 +17,6 @@ namespace AnkiLearner.Api.Services;
 public class ContextSentenceService(
     AppDbContext db,
     IWordLookupProvider provider,
-    SettingsService settingsService,
     ContextPrepareGate gate,
     ILogger<ContextSentenceService> logger)
 {
@@ -27,7 +26,8 @@ public class ContextSentenceService(
     /// <summary>New In context cards kept ready ahead of the learner (capped by today's allowance).</summary>
     public const int ReadyBuffer = 10;
 
-    public async Task PrepareAsync(Guid userId, CancellationToken ct)
+    /// <param name="course">The course whose words get sentences (the request's).</param>
+    public async Task PrepareAsync(Guid userId, Course course, CancellationToken ct)
     {
         if (!provider.IsAvailable) return;
         // One run per user at a time, paced (see ContextPrepareGate). A caller turned away has
@@ -35,13 +35,12 @@ public class ContextSentenceService(
         using var turn = gate.TryEnter(userId);
         if (turn is null) return;
 
-        var settings = await settingsService.GetOrCreateAsync(userId, ct);
-        var language = settings.LearningLanguage;
-        var translationLanguage = settings.KnownLanguages.FirstOrDefault() ?? "en";
+        var language = course.LanguageCode;
+        var translationLanguage = course.KnownLanguages.FirstOrDefault() ?? "en";
         var now = DateTime.UtcNow;
         var words = db.Words.Where(w => w.UserId == userId && w.LanguageCode == language);
 
-        var batch = await PickBatchAsync(words, settings.DailyNewLimit, now, ct);
+        var batch = await PickBatchAsync(words, course.DailyNewLimit, now, ct);
         if (batch.Count == 0) return;
 
         var inputs = batch.Select((w, i) => new ContextWordInput(
@@ -49,7 +48,7 @@ public class ContextSentenceService(
             WordImprover.ToPlainText(w.Term),
             WordImprover.ToPlainText(w.PartOfSpeech),
             WordImprover.ToPlainText(w.Gender),
-            Meanings(w, settings.KnownLanguages, translationLanguage))).ToList();
+            Meanings(w, course.KnownLanguages, translationLanguage))).ToList();
 
         List<RawContextWord>? raw = null;
         try

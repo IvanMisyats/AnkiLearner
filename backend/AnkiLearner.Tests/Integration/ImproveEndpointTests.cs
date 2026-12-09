@@ -23,9 +23,7 @@ public class ImproveEndpointTests(ApiFactory factory) : IClassFixture<ApiFactory
         var auth = await (await client.PostAsJsonAsync("/api/auth/register", new { email, password = "password123" }))
             .ReadAsAsync<AuthResponse>();
         client.DefaultRequestHeaders.Authorization = new("Bearer", auth.AccessToken);
-        (await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "en", "uk" }, dailyNewLimit = 20 }))
-            .EnsureSuccessStatusCode();
+        await client.UseCourseAsync("da", ["en", "uk"]);
         return client;
     }
 

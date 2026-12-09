@@ -1,7 +1,9 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
+  CourseDto,
+  CreateCourseRequest,
   DuplicateCheckResponse,
   ExerciseType,
   ImportCommitRequest,
@@ -21,12 +23,23 @@ import {
   StudyNextResponse,
   TagDto,
   TranslateResponse,
+  UpdateCourseRequest,
   WordDto,
   WordLookupResult,
+  COURSE_HEADER,
 } from './api.types';
 
 // Thin, typed wrappers over the REST API (one class per controller).
 // They return Observables; components typically convert with firstValueFrom().
+//
+// Most calls work in this tab's course: the course interceptor adds its header. A method with a
+// `course` parameter can name another course for one call (e.g. the primary's counts).
+
+/** Options that send one call to `course` instead of this tab's course; none when undefined. */
+function inCourse(course: string | undefined): { headers?: HttpHeaders } {
+  // [COURSE_HEADER] in brackets: the key is the constant's value, not the word "COURSE_HEADER".
+  return course ? { headers: new HttpHeaders({ [COURSE_HEADER]: course }) } : {};
+}
 
 @Injectable({ providedIn: 'root' })
 export class WordsApi {
@@ -53,8 +66,9 @@ export class WordsApi {
     return this.http.get<WordDto>(`/api/words/${id}`);
   }
 
-  create(request: SaveWordRequest): Observable<WordDto> {
-    return this.http.post<WordDto>('/api/words', request);
+  /** `course`: the language the new word is in, when it isn't this tab's course. */
+  create(request: SaveWordRequest, course?: string): Observable<WordDto> {
+    return this.http.post<WordDto>('/api/words', request, inCourse(course));
   }
 
   update(id: string, request: SaveWordRequest): Observable<WordDto> {
@@ -93,8 +107,9 @@ export class WordsApi {
 export class TagsApi {
   private readonly http = inject(HttpClient);
 
-  list(): Observable<TagDto[]> {
-    return this.http.get<TagDto[]>('/api/tags');
+  /** The tags of this tab's course, or of `course` (an edited word's). */
+  list(course?: string): Observable<TagDto[]> {
+    return this.http.get<TagDto[]>('/api/tags', inCourse(course));
   }
 
   create(name: string): Observable<TagDto> {
@@ -127,6 +142,30 @@ export class SettingsApi {
   }
 }
 
+/** The user's learning languages. Every change answers with the whole list, primary first. */
+@Injectable({ providedIn: 'root' })
+export class CoursesApi {
+  private readonly http = inject(HttpClient);
+
+  create(request: CreateCourseRequest): Observable<CourseDto[]> {
+    return this.http.post<CourseDto[]>('/api/courses', request);
+  }
+
+  update(code: string, request: UpdateCourseRequest): Observable<CourseDto[]> {
+    return this.http.put<CourseDto[]>(`/api/courses/${code}`, request);
+  }
+
+  /** The codes of every course in the new order; the first becomes the primary. */
+  reorder(languageCodes: string[]): Observable<CourseDto[]> {
+    return this.http.put<CourseDto[]>('/api/courses/order', { languageCodes });
+  }
+
+  /** Stops learning a language; its words stay, hidden, until it is added again. */
+  remove(code: string): Observable<CourseDto[]> {
+    return this.http.delete<CourseDto[]>(`/api/courses/${code}`);
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class LookupApi {
   private readonly http = inject(HttpClient);
@@ -135,8 +174,9 @@ export class LookupApi {
     return this.http.get<LookupStatusResponse>('/api/lookup/status');
   }
 
-  lookup(term: string): Observable<WordLookupResult> {
-    return this.http.post<WordLookupResult>('/api/lookup', { term });
+  /** `course`: the language the term is in, when it isn't this tab's course (an edited word). */
+  lookup(term: string, course?: string): Observable<WordLookupResult> {
+    return this.http.post<WordLookupResult>('/api/lookup', { term }, inCourse(course));
   }
 
   /** "Improve with AI" for an existing word: clean, complete entries; persists nothing. */
@@ -174,10 +214,11 @@ export class ImportApi {
 export class StudyApi {
   private readonly http = inject(HttpClient);
 
-  counts(tag?: string): Observable<StudyCountsDto[]> {
+  /** `course`: another course's counts (default: this tab's course). */
+  counts(tag?: string, course?: string): Observable<StudyCountsDto[]> {
     let params = new HttpParams();
     if (tag) params = params.set('tag', tag);
-    return this.http.get<StudyCountsDto[]>('/api/study/counts', { params });
+    return this.http.get<StudyCountsDto[]>('/api/study/counts', { params, ...inCourse(course) });
   }
 
   next(exercise: ExerciseType, tag?: string): Observable<StudyNextResponse> {

@@ -18,6 +18,7 @@ public class WordsController(
     AppDbContext db,
     ICurrentUser currentUser,
     SettingsService settingsService,
+    CourseService courses,
     IContentSanitizer sanitizer,
     FsrsInitializer fsrsInitializer) : ControllerBase
 {
@@ -33,10 +34,10 @@ public class WordsController(
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 200);
 
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var query = ScopedWords(settings);
+        var course = await courses.ResolveAsync(currentUser.UserId, ct);
+        var query = ScopedWords(course);
         if (incomplete)
-            query = WhereNeedsImproving(query, settings.KnownLanguages);
+            query = WhereNeedsImproving(query, course.KnownLanguages);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -76,10 +77,10 @@ public class WordsController(
     [HttpGet("incomplete/next")]
     public async Task<ActionResult<NextWordResponse>> NextIncomplete([FromQuery] Guid? after, CancellationToken ct)
     {
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
+        var course = await courses.ResolveAsync(currentUser.UserId, ct);
         // Postgres orders the ids with `after` itself included, so its place is known even once it
         // is complete. (Comparing Guids in .NET would not match Postgres's uuid order.)
-        var ids = await InListOrder(WhereNeedsImproving(ScopedWords(settings), settings.KnownLanguages, orId: after))
+        var ids = await InListOrder(WhereNeedsImproving(ScopedWords(course), course.KnownLanguages, orId: after))
             .Select(w => w.Id)
             .ToListAsync(ct);
 
@@ -104,12 +105,19 @@ public class WordsController(
     public async Task<ActionResult<DuplicateCheckResponse>> CheckDuplicate(
         [FromQuery] string term, [FromQuery] Guid? excludeId, CancellationToken ct)
     {
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var candidates = TermNormalizer.MatchCandidates(term, settings.LearningLanguage);
+        // Editing a word checks within its own course; a new word, within the request's.
+        Course course;
+        if (excludeId is { } id)
+        {
+            if (await courses.ForWordAsync(currentUser.UserId, id, ct) is not { } own) return NotFound();
+            course = own;
+        }
+        else course = await courses.ResolveAsync(currentUser.UserId, ct);
+        var candidates = TermNormalizer.MatchCandidates(term, course.LanguageCode);
         if (candidates.Count == 0) return new DuplicateCheckResponse(false, null);
         var normalized = TermNormalizer.Normalize(term);
 
-        var query = ScopedWords(settings).Where(w => candidates.Contains(w.TermNormalized));
+        var query = ScopedWords(course).Where(w => candidates.Contains(w.TermNormalized));
         if (excludeId is not null)
             query = query.Where(w => w.Id != excludeId);
 
@@ -125,17 +133,17 @@ public class WordsController(
     [HttpPost]
     public async Task<ActionResult<WordDto>> Create(SaveWordRequest request, CancellationToken ct)
     {
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var error = ValidateTranslations(request, settings.KnownLanguages);
+        var course = await courses.ResolveAsync(currentUser.UserId, ct);
+        var error = ValidateTranslations(request, course.KnownLanguages);
         if (error is not null) return error;
 
         var word = new Word
         {
             UserId = currentUser.UserId,
-            LanguageCode = settings.LearningLanguage,
+            LanguageCode = course.LanguageCode,
             CreatedAt = DateTime.UtcNow,
         };
-        await ApplyAsync(word, request, settings.KnownLanguages, ct);
+        await ApplyAsync(word, request, course.KnownLanguages, ct);
         if (word.TermNormalized.Length == 0)
             return Problem(statusCode: StatusCodes.Status400BadRequest,
                 title: "The term is empty after sanitization.");
@@ -149,15 +157,17 @@ public class WordsController(
     [HttpPut("{id:guid}")]
     public async Task<ActionResult<WordDto>> Update(Guid id, SaveWordRequest request, CancellationToken ct)
     {
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var error = ValidateTranslations(request, settings.KnownLanguages);
-        if (error is not null) return error;
-
         var word = await LoadOwnedWordAsync(id, track: true, ct);
         if (word is null) return NotFound();
+        // The word's own course, never the request's: a tab in another course must not reject or
+        // drop this word's translations.
+        var course = await courses.FindAsync(currentUser.UserId, word.LanguageCode, ct);
+        if (course is null) return NotFound(); // its course was removed: the word is hidden
+        var error = ValidateTranslations(request, course.KnownLanguages);
+        if (error is not null) return error;
 
         var contextSource = ContextSource.Of(word);
-        await ApplyAsync(word, request, settings.KnownLanguages, ct);
+        await ApplyAsync(word, request, course.KnownLanguages, ct);
         if (word.TermNormalized.Length == 0)
             return Problem(statusCode: StatusCodes.Status400BadRequest,
                 title: "The term is empty after sanitization.");
@@ -184,8 +194,7 @@ public class WordsController(
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
-        var word = await db.Words
-            .FirstOrDefaultAsync(w => w.Id == id && w.UserId == currentUser.UserId, ct);
+        var word = await courses.VisibleWords(currentUser.UserId).FirstOrDefaultAsync(w => w.Id == id, ct);
         if (word is null) return NotFound();
 
         db.Words.Remove(word); // translations, tag links, and SRS states cascade
@@ -199,7 +208,7 @@ public class WordsController(
     [HttpDelete("{id:guid}/progress")]
     public async Task<IActionResult> ResetProgress(Guid id, CancellationToken ct)
     {
-        var owned = await db.Words.AnyAsync(w => w.Id == id && w.UserId == currentUser.UserId, ct);
+        var owned = await courses.VisibleWords(currentUser.UserId).AnyAsync(w => w.Id == id, ct);
         if (!owned) return NotFound();
 
         var now = DateTime.UtcNow;
@@ -222,7 +231,7 @@ public class WordsController(
     [HttpPost("{id:guid}/relearn")]
     public async Task<IActionResult> Relearn(Guid id, CancellationToken ct)
     {
-        var owned = await db.Words.AnyAsync(w => w.Id == id && w.UserId == currentUser.UserId, ct);
+        var owned = await courses.VisibleWords(currentUser.UserId).AnyAsync(w => w.Id == id, ct);
         if (!owned) return NotFound();
 
         var now = DateTime.UtcNow;
@@ -279,9 +288,9 @@ public class WordsController(
         return NoContent();
     }
 
-    private IQueryable<Word> ScopedWords(UserSettings settings) =>
+    private IQueryable<Word> ScopedWords(Course course) =>
         db.Words.Where(w =>
-            w.UserId == currentUser.UserId && w.LanguageCode == settings.LearningLanguage);
+            w.UserId == currentUser.UserId && w.LanguageCode == course.LanguageCode);
 
     /// <summary>The list's order: newest first, then by id, since imported words share one
     /// <c>CreatedAt</c> and paging must be stable.</summary>
@@ -296,12 +305,13 @@ public class WordsController(
             || w.Example == null || w.Example == ""
             || w.Translations.Count(t => known.Contains(t.LanguageCode) && t.Text != "") < known.Count);
 
+    /// <summary>One of the user's words, unless its course was removed (then hidden, as 404).</summary>
     private async Task<Word?> LoadOwnedWordAsync(Guid id, bool track, CancellationToken ct)
     {
-        var query = db.Words
+        var query = courses.VisibleWords(currentUser.UserId)
             .Include(w => w.Translations)
             .Include(w => w.WordTags).ThenInclude(wt => wt.Tag)
-            .Where(w => w.Id == id && w.UserId == currentUser.UserId);
+            .Where(w => w.Id == id);
         if (!track) query = query.AsNoTracking();
         return await query.FirstOrDefaultAsync(ct);
     }

@@ -29,14 +29,14 @@ describe('AuthService', () => {
     http.expectOne('/api/auth/me').flush({
       user: { id: 'u1', email: 'a@b.c' },
       settings: {
-        learningLanguage: 'da', knownLanguages: ['en'], dailyNewLimit: 20, maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+        courses: [{ languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 }], maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
       },
     });
     await login;
 
     expect(service.accessToken).toBe('token-1');
     expect(service.isAuthenticated()).toBe(true);
-    expect(service.settings()?.learningLanguage).toBe('da');
+    expect(service.settings()?.courses[0].languageCode).toBe('da');
   });
 
   it('failed refresh clears the session and resolves false', async () => {

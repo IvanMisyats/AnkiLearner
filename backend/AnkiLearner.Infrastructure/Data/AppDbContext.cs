@@ -11,6 +11,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<UserSettings> UserSettings => Set<UserSettings>();
+    public DbSet<Course> Courses => Set<Course>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
     public DbSet<Word> Words => Set<Word>();
@@ -21,6 +22,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<ReviewLogEntry> ReviewLog => Set<ReviewLogEntry>();
     public DbSet<ContextSentence> ContextSentences => Set<ContextSentence>();
 
+    // UserSettings columns from before courses (shadow properties, see OnModelCreating).
+    public const string LegacyLearningLanguage = "LearningLanguage";
+    public const string LegacyKnownLanguages = "KnownLanguages";
+    public const string LegacyDailyNewLimit = "DailyNewLimit";
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -28,9 +34,25 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         builder.Entity<UserSettings>(e =>
         {
             e.HasKey(s => s.UserId);
-            e.Property(s => s.LearningLanguage).HasMaxLength(20);
-            // List<string> maps to a Postgres text[] column via Npgsql.
+            // Moved to Course (design record multi-language.md). The columns stay one release
+            // as shadow properties, so a rollback to the previous image still finds them; the
+            // code can't read them. Database defaults (the old ones) fill new rows, since nothing
+            // sets a shadow property. Optional in the model: EF refuses to save a required
+            // collection that has no value, and it leaves a null one to the default. A later
+            // release drops them.
+            e.Property<string>(LegacyLearningLanguage).HasMaxLength(20).IsRequired().HasDefaultValue("da");
+            e.PrimitiveCollection<List<string>>(LegacyKnownLanguages).HasDefaultValueSql("'{en}'");
+            e.Property<int>(LegacyDailyNewLimit).HasDefaultValue(20);
             e.HasOne<AppUser>().WithOne().HasForeignKey<UserSettings>(s => s.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<Course>(e =>
+        {
+            // One course per user and learning language; the key also serves "this user's courses".
+            e.HasKey(c => new { c.UserId, c.LanguageCode });
+            e.Property(c => c.LanguageCode).HasMaxLength(20);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(c => c.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

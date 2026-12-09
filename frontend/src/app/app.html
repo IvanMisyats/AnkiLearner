@@ -6,6 +6,23 @@
     <span class="brand-text">AnkiLearner</span>
   </a>
   <span class="spacer"></span>
+  @if (auth.isAuthenticated() && courses.several()) {
+    <!-- The language this tab learns. [matMenuTriggerFor] opens the menu below on click. -->
+    <button mat-button class="course" [matMenuTriggerFor]="courseMenu"
+            [attr.aria-label]="'Learning ' + languageName(courses.activeCode() ?? '') + '. Switch language'"
+            title="Switch language">
+      {{ courses.activeCode()?.toUpperCase() }}
+    </button>
+    <mat-menu #courseMenu="matMenu">
+      @for (course of courses.courses(); track course.languageCode) {
+        <button mat-menu-item (click)="switchCourse(course.languageCode)"
+                [attr.aria-current]="course.languageCode === courses.activeCode() ? 'true' : null">
+          <mat-icon>{{ course.languageCode === courses.activeCode() ? 'check' : '' }}</mat-icon>
+          <span>{{ languageName(course.languageCode) }}</span>
+        </button>
+      }
+    </mat-menu>
+  }
   @if (auth.isAuthenticated()) {
     <!-- routerLinkActive adds the "active" class (and aria-current="page") while the current
          URL is inside the link's path: Learn stays active during a review at /study/... .

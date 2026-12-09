@@ -11,7 +11,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { LookupApi, TagsApi, WordsApi } from '../../core/api.services';
 import { ImproveRequest, SaveWordRequest, WordLookupResult } from '../../core/api.types';
-import { AuthService } from '../../core/auth.service';
+import { CourseService } from '../../core/course.service';
 import { ConfirmService } from '../../core/confirm.service';
 import { NotifyService } from '../../core/notify.service';
 import { safeReturnUrl } from '../../core/safe-return-url';
@@ -44,7 +44,7 @@ import { CardEntry } from '../translate/translate-state.service';
       <form [formGroup]="form" (ngSubmit)="save()">
         <div class="term-row">
           <mat-form-field appearance="outline" class="grow">
-            <mat-label>Word or phrase ({{ learningLanguage.toUpperCase() }}, HTML allowed)</mat-label>
+            <mat-label>Word or phrase ({{ learningLanguage().toUpperCase() }}, HTML allowed)</mat-label>
             <textarea matInput formControlName="term" rows="2" (blur)="checkDuplicate()"></textarea>
           </mat-form-field>
           @if (lookupAvailable() && wordId) {
@@ -102,7 +102,7 @@ import { CardEntry } from '../translate/translate-state.service';
                 [status]="entry.status()"
                 [wordId]="entry.wordId()"
                 [relearning]="entry.relearning()"
-                [knownLanguages]="knownLanguages"
+                [knownLanguages]="knownLanguages()"
                 (add)="addOther(entry)"
                 (studyAgain)="studyAgainOther(entry)">
                 @if (entry.status() === 'new' || entry.status() === 'existing') {
@@ -168,7 +168,7 @@ import { CardEntry } from '../translate/translate-state.service';
         </div>
 
         <mat-form-field appearance="outline" class="full">
-          <mat-label>Example sentence ({{ learningLanguage.toUpperCase() }})</mat-label>
+          <mat-label>Example sentence ({{ learningLanguage().toUpperCase() }})</mat-label>
           <textarea matInput formControlName="example" rows="2"></textarea>
         </mat-form-field>
         @if (was('example'); as old) {
@@ -273,7 +273,7 @@ export class WordFormComponent implements OnInit {
   private readonly wordsApi = inject(WordsApi);
   private readonly tagsApi = inject(TagsApi);
   private readonly lookupApi = inject(LookupApi);
-  private readonly auth = inject(AuthService);
+  private readonly courses = inject(CourseService);
   private readonly notify = inject(NotifyService);
   private readonly confirm = inject(ConfirmService);
   private readonly route = inject(ActivatedRoute);
@@ -299,8 +299,13 @@ export class WordFormComponent implements OnInit {
   private returnUrl: string | null = null;
   /** Resolves to whether AI lookup is available (the status call made on start). */
   private lookupReady: Promise<boolean> = Promise.resolve(false);
-  readonly learningLanguage = this.auth.settings()?.learningLanguage ?? '';
-  readonly knownLanguages = this.auth.settings()?.knownLanguages ?? [];
+  /**
+   * The word's course: this tab's course for a new word. An edited word keeps its own course,
+   * which can be another one (a link from elsewhere): loadWord switches the form to it. The
+   * known languages decide the translation fields, so they must be the word's course's.
+   */
+  readonly learningLanguage = signal(this.courses.activeCode() ?? '');
+  readonly knownLanguages = signal<string[]>(this.courses.active()?.knownLanguages ?? []);
 
   /**
    * The word as loaded, in form shape, with every field as visible text: the source of the
@@ -326,7 +331,7 @@ export class WordFormComponent implements OnInit {
     notes: [''],
     // One group per known language, in the user's configured order.
     translations: this.formBuilder.array(
-      this.knownLanguages.map((code) => this.translationGroup(code)),
+      this.knownLanguages().map((code) => this.translationGroup(code)),
     ),
   });
 
@@ -368,10 +373,28 @@ export class WordFormComponent implements OnInit {
     });
   }
 
+  /** Switches the form to another course's word: its language, and one translation field per
+   *  known language of that course. */
+  private useCourse(code: string): void {
+    this.learningLanguage.set(code);
+    this.knownLanguages.set(this.courses.knownLanguagesOf(code));
+    this.translations.clear();
+    for (const known of this.knownLanguages()) this.translations.push(this.translationGroup(known));
+    // Tag suggestions too: the server lists the tags of one course.
+    firstValueFrom(this.tagsApi.list(code))
+      .then((tags) => this.allTags.set(tags.map((t) => t.name)))
+      .catch(() => {});
+  }
+
   private async loadWord(id: string, autoImprove = false): Promise<void> {
     try {
       const word = await firstValueFrom(this.wordsApi.get(id));
       if (this.wordId !== id) return; // another word was opened meanwhile
+      // A course added on another device isn't in this tab's list yet: without it the form would
+      // have no translation fields, and saving would drop the word's translations.
+      if (!this.courses.find(word.languageCode)) await this.courses.reload();
+      if (this.wordId !== id) return;
+      if (word.languageCode !== this.learningLanguage()) this.useCourse(word.languageCode);
       this.form.patchValue({
         term: word.term,
         transcription: word.transcription ?? '',
@@ -418,7 +441,8 @@ export class WordFormComponent implements OnInit {
   async lookup(): Promise<void> {
     this.lookingUp.set(true);
     try {
-      const result = await firstValueFrom(this.lookupApi.lookup(this.form.controls.term.value));
+      const result = await firstValueFrom(
+        this.lookupApi.lookup(this.form.controls.term.value, this.learningLanguage()));
       this.applyLookup(result);
     } catch (error) {
       this.notify.httpError(error, 'Lookup failed — you can fill the form manually.');
@@ -515,7 +539,8 @@ export class WordFormComponent implements OnInit {
         tags: this.tagNames(),
       };
       const id = this.wordId;
-      await firstValueFrom(id ? this.wordsApi.update(id, request) : this.wordsApi.create(request));
+      await firstValueFrom(
+        id ? this.wordsApi.update(id, request) : this.wordsApi.create(request, this.learningLanguage()));
       this.notify.success(id ? 'Word updated.' : 'Word added.');
       if (this.queueMode && id) await this.goToNext(id);
       else this.leave();
@@ -605,8 +630,9 @@ export class WordFormComponent implements OnInit {
     if (previous === 'adding' || previous === 'added') return;
     entry.status.set('adding');
     try {
-      const request = toSaveWordRequest(entry.card, this.knownLanguages, this.tagNames());
-      const word = await firstValueFrom(this.wordsApi.create(request));
+      const request = toSaveWordRequest(entry.card, this.knownLanguages(), this.tagNames());
+      // A word Improve split off belongs to the edited word's course, whatever this tab's is.
+      const word = await firstValueFrom(this.wordsApi.create(request, this.learningLanguage()));
       entry.wordId.set(word.id);
       entry.status.set('added');
     } catch (error) {

@@ -109,6 +109,22 @@ curl -s "$BASE/api/auth/me" -H "Authorization: Bearer ankl_..."
 
 All three require a password-backed JWT, so a leaked token cannot extend or hide itself.
 
+### Which language a call works in
+
+An account can learn several languages ("courses"; manage them in Settings or at `/api/courses`).
+A call names its course in the `X-Learning-Language` header:
+
+```bash
+curl -s -X POST "$BASE/api/words" -H "Authorization: Bearer ankl_..." \
+  -H 'X-Learning-Language: da' -H 'Content-Type: application/json' \
+  -d '{"term":"en hund","translations":[{"languageCode":"en","text":"a dog"}]}'
+```
+
+Without the header a call works in the **primary** course, the first in the account's list, so a
+script written for one language keeps working. A script that must not depend on the course order
+should send the header. A language the account doesn't learn is a 400 (ProblemDetails `type`
+`unknown-course`).
+
 ## Documentation
 
 - [`CLAUDE.md`](CLAUDE.md) — project context and locked decisions (for Claude Code agents)

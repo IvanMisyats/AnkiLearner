@@ -18,6 +18,7 @@ public class StudyController(
     AppDbContext db,
     ICurrentUser currentUser,
     SettingsService settingsService,
+    CourseService courses,
     FsrsInitializer fsrsInitializer,
     IWordLookupProvider provider) : ControllerBase
 {
@@ -43,7 +44,7 @@ public class StudyController(
             var due = await DueStates(scope.Words, exercise, now).CountAsync(ct);
             var newCount = await NewWords(scope.Words, exercise).CountAsync(ct);
             // The daily-new allowance is global per exercise, not per tag filter.
-            var allowance = await NewAllowanceAsync(scope.AllWords, exercise, scope.Settings.DailyNewLimit, now, ct);
+            var allowance = await NewAllowanceAsync(scope.AllWords, exercise, scope.Course.DailyNewLimit, now, ct);
             var reviewedToday = await ReviewedTodayAsync(scope.Words, exercise, now, ct);
             counts.Add(new StudyCountsDto(exercise, due, Math.Min(newCount, allowance), reviewedToday));
         }
@@ -69,15 +70,17 @@ public class StudyController(
         if (!Enum.IsDefined(request.Grade) || !Enum.IsDefined(request.Exercise))
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Unknown grade or exercise.");
 
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var p = settings.SchedulerParameters();
+        // The next card's scope comes from the request's course; resolved first, so an unknown
+        // course is refused before anything is saved.
+        var nextScope = await ScopeAsync(tag, ct);
+        var p = nextScope.Settings.SchedulerParameters();
         var now = DateTime.UtcNow;
 
-        // Grading itself is never restricted by the tag filter — only the next card is.
-        var word = await db.Words.FirstOrDefaultAsync(w =>
-            w.Id == request.WordId &&
-            w.UserId == currentUser.UserId &&
-            w.LanguageCode == settings.LearningLanguage, ct);
+        // Grading itself is never restricted by the tag filter — only the next card is. Nor by
+        // the request's course: a card from a tab in another course still counts. A removed
+        // course's words are hidden, though, so they can't gain progress.
+        var word = await courses.VisibleWords(currentUser.UserId)
+            .FirstOrDefaultAsync(w => w.Id == request.WordId, ct);
         if (word is null) return NotFound();
 
         var state = await db.SrsStates.FirstOrDefaultAsync(
@@ -129,27 +132,28 @@ public class StudyController(
                 .Where(s => s.Id == sentenceId && s.WordId == word.Id)
                 .ExecuteUpdateAsync(u => u.SetProperty(s => s.LastShownAt, now), ct);
 
-        var nextScope = await ScopeAsync(tag, ct);
         return await BuildNextAsync(nextScope, request.Exercise, ct);
     }
 
     /// <summary>Study scope: <see cref="AllWords"/> is the user's full dictionary in the current
     /// learning language (used for the global daily-new allowance); <see cref="Words"/> is
     /// additionally narrowed by the optional comma-separated tag filter (OR semantics).</summary>
-    private sealed record StudyScope(UserSettings Settings, IQueryable<Word> AllWords, IQueryable<Word> Words);
+    private sealed record StudyScope(
+        UserSettings Settings, Course Course, IQueryable<Word> AllWords, IQueryable<Word> Words);
 
     private async Task<StudyScope> ScopeAsync(string? tag, CancellationToken ct)
     {
         var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
+        var course = await courses.ResolveAsync(currentUser.UserId, ct);
         var allWords = db.Words.Where(w =>
-            w.UserId == currentUser.UserId && w.LanguageCode == settings.LearningLanguage);
+            w.UserId == currentUser.UserId && w.LanguageCode == course.LanguageCode);
         var words = allWords;
         if (!string.IsNullOrWhiteSpace(tag))
         {
             var names = tag.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             words = words.Where(w => w.WordTags.Any(wt => names.Contains(wt.Tag.Name)));
         }
-        return new StudyScope(settings, allWords, words);
+        return new StudyScope(settings, course, allWords, words);
     }
 
     // --- selection logic (spec FR-R4/FR-R9, §5.6): due in-session repeats, then new words (newest
@@ -165,8 +169,8 @@ public class StudyController(
         var due = await DueStates(scope.Words, exercise, now)
             .Select(s => new DueCard(s.WordId, s.Stability, s.LastReviewed, s.IntervalDays, s.Due))
             .ToListAsync(ct);
-        var allowance = await NewAllowanceAsync(scope.AllWords, exercise, scope.Settings.DailyNewLimit, now, ct);
-        var limited = scope.Settings.DailyNewLimit > 0;
+        var allowance = await NewAllowanceAsync(scope.AllWords, exercise, scope.Course.DailyNewLimit, now, ct);
+        var limited = scope.Course.DailyNewLimit > 0;
 
         // An in-session repeat (Again, a new card's learning step, a Study again) is time-sensitive:
         // it comes first, sibling rule or not.
@@ -248,7 +252,7 @@ public class StudyController(
         }
 
         return new StudyNextResponse(
-            BuildCard(word, exercise, scope.Settings, card, isNew, now, sentence), remaining);
+            BuildCard(word, exercise, scope, card, isNew, now, sentence), remaining);
     }
 
     private sealed record DueCard(Guid WordId, double? Stability, DateTime? LastReviewed, int IntervalDays, DateTime Due);
@@ -337,10 +341,10 @@ public class StudyController(
     // --- card projection (spec FR-R2: combined known-language sides) ---
 
     private static StudyCardDto BuildCard(
-        Word word, ExerciseType exercise, UserSettings settings, FsrsCard? card, bool isNew, DateTime now,
+        Word word, ExerciseType exercise, StudyScope scope, FsrsCard? card, bool isNew, DateTime now,
         ContextSentence? sentence = null)
     {
-        var translationsHtml = TranslationsHtml(word, settings.KnownLanguages);
+        var translationsHtml = TranslationsHtml(word, scope.Course.KnownLanguages);
         ContextCardDto? context = null;
         string prompt, answer;
         switch (exercise)
@@ -365,7 +369,7 @@ public class StudyController(
         }
 
         // Each hint is exactly what that grade would schedule (same fuzz seed as Grade).
-        var p = settings.SchedulerParameters();
+        var p = scope.Settings.SchedulerParameters();
         var unit = Fsrs.FuzzUnit(word.Id, exercise, card?.LastReviewed);
         string Hint(ReviewGrade grade)
         {

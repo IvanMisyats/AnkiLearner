@@ -326,13 +326,7 @@ public class StudyFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
     private static async Task UpdateSettingsAsync(
         HttpClient client, int dailyNewLimit = 20, string[]? knownLanguages = null)
     {
-        var response = await client.PutAsJsonAsync("/api/settings", new
-        {
-            learningLanguage = "da",
-            knownLanguages = knownLanguages ?? ["en"],
-            dailyNewLimit,
-        });
-        response.EnsureSuccessStatusCode();
+        await client.UseCourseAsync("da", knownLanguages ?? ["en"], dailyNewLimit);
     }
 
     private record StudyCountsDto(string Exercise, int Due, int New, int ReviewedToday);

@@ -75,6 +75,8 @@ builder.Services.AddScoped<ApiTokenService>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
 builder.Services.AddScoped<AnkiLearner.Api.Services.SettingsService>();
+builder.Services.AddScoped<AnkiLearner.Api.Services.CourseService>();
+builder.Services.AddExceptionHandler<AnkiLearner.Api.Services.UnknownCourseExceptionHandler>();
 builder.Services.AddScoped<AnkiLearner.Api.Services.FsrsInitializer>();
 builder.Services.AddScoped<AnkiLearner.Api.Services.ExistingWordFinder>();
 builder.Services.AddScoped<AnkiLearner.Api.Services.ContextSentenceService>();

@@ -34,6 +34,52 @@ public class ClaudeLookupProviderTests
         Assert.DoesNotContain("lemma", prompt);
     }
 
+    [Fact]
+    public void EnglishPrompts_PutToOnVerbsOnly_NoGender_BritishIpa_AndNoDanish()
+    {
+        var citation = ClaudeLookupProvider.CitationFormRule("en");
+        Assert.Contains("every verb with \"to\", also when the input has none", citation);
+        Assert.Contains("no article", citation);
+        Assert.DoesNotContain("indefinite article", citation);
+
+        foreach (var prompt in new[]
+        {
+            ClaudeLookupProvider.BuildSystemPrompt("en", ["uk"]),
+            ClaudeLookupProvider.BuildTranslateSystemPrompt("en", ["uk"]),
+            ClaudeLookupProvider.BuildImproveSystemPrompt("en", ["uk"]),
+        })
+        {
+            Assert.Contains(citation, prompt);
+            Assert.Contains("in British (RP) pronunciation", prompt);
+            Assert.Contains("the English term without \"to\"", prompt);
+            Assert.Contains("- gender: always an empty string: English has no grammatical gender", prompt);
+            Assert.DoesNotContain("Danish", prompt);
+            Assert.DoesNotContain("indefinite article", prompt);
+            Assert.DoesNotContain("\"et\"", prompt);
+        }
+
+        var improve = ClaudeLookupProvider.BuildImproveSystemPrompt("en", ["uk"]);
+        Assert.Contains("a verb without \"to\" or a noun with an article", improve);
+        Assert.Contains("\"to\" on verbs, no article on nouns, capitalization", improve);
+        Assert.Contains("(like \"record\", a noun, and \"to record\", a verb)", improve);
+        Assert.Contains("(like \"record\" and \"to record\")", ClaudeLookupProvider.BuildTranslateSystemPrompt("en", ["uk"]));
+
+        var context = ClaudeLookupProvider.BuildContextSystemPrompt("en", "uk");
+        Assert.Contains("\"to record\" → record, records, recorded, recording", context);
+        Assert.Contains("the answer for \"to give up\" is \"gave\"", context);
+        Assert.DoesNotContain("Danish", context);
+    }
+
+    [Fact]
+    public void DanishPrompts_KeepTheArticleRule_AndTheGenderMarker()
+    {
+        var prompt = ClaudeLookupProvider.BuildSystemPrompt("da", ["en", "uk"]);
+
+        Assert.Contains("nouns with their indefinite article", prompt);
+        Assert.DoesNotContain("British", prompt);
+        Assert.DoesNotContain("no grammatical gender", prompt);
+    }
+
     [Theory]
     [InlineData("de")] // German has articles, but no particle table: duplicates match exactly
     [InlineData("sv")]

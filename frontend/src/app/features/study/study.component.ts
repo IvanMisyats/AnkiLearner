@@ -10,7 +10,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { StudyApi, WordsApi } from '../../core/api.services';
 import { ExerciseType, ReviewGrade, StudyCardDto } from '../../core/api.types';
-import { AuthService } from '../../core/auth.service';
+import { CourseService } from '../../core/course.service';
 import { NotifyService } from '../../core/notify.service';
 import { SpeakButtonComponent } from '../../core/speak-button.component';
 
@@ -199,7 +199,7 @@ import { SpeakButtonComponent } from '../../core/speak-button.component';
 export class StudyComponent implements OnInit {
   private readonly studyApi = inject(StudyApi);
   private readonly wordsApi = inject(WordsApi);
-  private readonly auth = inject(AuthService);
+  private readonly courses = inject(CourseService);
   private readonly notify = inject(NotifyService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -217,8 +217,9 @@ export class StudyComponent implements OnInit {
    * returning [] drops a language that has no example translation.
    */
   readonly exampleTranslations = computed(() => {
-    const known = this.auth.settings()?.knownLanguages ?? [];
-    const translations = this.card()?.word.translations ?? [];
+    const word = this.card()?.word;
+    const known = word ? this.courses.knownLanguagesOf(word.languageCode) : [];
+    const translations = word?.translations ?? [];
     return known.flatMap((languageCode) => {
       const text = translations.find((t) => t.languageCode === languageCode)?.exampleTranslation?.trim();
       return text ? [{ languageCode, text }] : [];
@@ -295,9 +296,9 @@ export class StudyComponent implements OnInit {
     const word = this.card()!.word;
     this.editTerm = word.term;
     this.editTranscription = word.transcription ?? '';
-    // Only currently-known languages are editable (and sendable — the API rejects
+    // Only the word's course's known languages are editable (and sendable — the API rejects
     // other codes; hidden-language translations are preserved server-side, FR-S6).
-    const known = this.auth.settings()?.knownLanguages ?? [];
+    const known = this.courses.knownLanguagesOf(word.languageCode);
     this.editTranslations = word.translations
       .filter((t) => known.includes(t.languageCode))
       .map((t) => ({ languageCode: t.languageCode, text: t.text }));

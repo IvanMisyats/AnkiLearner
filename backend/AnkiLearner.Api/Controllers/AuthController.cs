@@ -39,12 +39,14 @@ public class AuthController(
                     ["register"] = result.Errors.Select(e => e.Description).ToArray(),
                 }));
 
+        var now = DateTime.UtcNow;
         db.UserSettings.Add(new UserSettings
         {
             UserId = user.Id,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
+            CreatedAt = now,
+            UpdatedAt = now,
         });
+        db.Courses.Add(Course.CreateDefault(user.Id, now));
         await db.SaveChangesAsync(ct);
 
         var response = await SignInAsync(user, ct);
@@ -101,6 +103,7 @@ public class AuthController(
     public async Task<ActionResult<MeResponse>> Me(
         [FromServices] Core.Abstractions.ICurrentUser currentUser,
         [FromServices] Services.SettingsService settingsService,
+        [FromServices] Services.CourseService courses,
         CancellationToken ct)
     {
         var user = await users.FindByIdAsync(currentUser.UserId.ToString());
@@ -109,7 +112,7 @@ public class AuthController(
         var settings = await settingsService.GetOrCreateAsync(user.Id, ct);
         return new MeResponse(
             new UserDto(user.Id, user.Email!),
-            SettingsDto.From(settings));
+            SettingsDto.From(settings, await courses.ListAsync(user.Id, ct)));
     }
 
     private async Task<AuthResponse> SignInAsync(AppUser user, CancellationToken ct)

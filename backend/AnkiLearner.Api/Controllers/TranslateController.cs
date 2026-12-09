@@ -14,7 +14,7 @@ namespace AnkiLearner.Api.Controllers;
 public class TranslateController(
     IWordLookupProvider provider,
     ICurrentUser currentUser,
-    SettingsService settingsService,
+    CourseService courses,
     ExistingWordFinder existingWords,
     ILogger<TranslateController> logger) : ControllerBase
 {
@@ -28,9 +28,9 @@ public class TranslateController(
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "AI translation is not configured on this server.");
 
-        var settings = await settingsService.GetOrCreateAsync(currentUser.UserId, ct);
-        var learning = settings.LearningLanguage;
-        var known = settings.KnownLanguages;
+        var course = await courses.ResolveAsync(currentUser.UserId, ct);
+        var learning = course.LanguageCode;
+        var known = course.KnownLanguages;
 
         var text = TranslateShaper.CleanText(request.Text);
         if (text.Length == 0)

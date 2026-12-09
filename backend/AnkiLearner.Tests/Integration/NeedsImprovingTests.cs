@@ -11,9 +11,7 @@ public class NeedsImprovingTests(ApiFactory factory) : IClassFixture<ApiFactory>
     private async Task<HttpClient> CreateClientAsync()
     {
         var client = await factory.CreateAuthenticatedClientAsync();
-        (await client.PutAsJsonAsync("/api/settings",
-            new { learningLanguage = "da", knownLanguages = new[] { "en", "uk" }, dailyNewLimit = 20 }))
-            .EnsureSuccessStatusCode();
+        await client.UseCourseAsync("da", ["en", "uk"]);
         return client;
     }
 

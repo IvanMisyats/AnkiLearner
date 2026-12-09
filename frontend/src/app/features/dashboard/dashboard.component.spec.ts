@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { StudyCountsDto } from '../../core/api.types';
 import { AuthService } from '../../core/auth.service';
+import { CourseService } from '../../core/course.service';
 import { DashboardComponent } from './dashboard.component';
 
 describe('DashboardComponent', () => {
@@ -16,14 +17,15 @@ describe('DashboardComponent', () => {
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
-      learningLanguage: 'da',
-      knownLanguages: ['en'],
-      dailyNewLimit: 20,
+      courses: [{ languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 }],
       maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
     });
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    http.verify();
+    localStorage.removeItem('ankilearner.course'); // a test may pick a course
+  });
 
   async function render(counts: StudyCountsDto[]) {
     const fixture = TestBed.createComponent(DashboardComponent);
@@ -97,5 +99,35 @@ describe('DashboardComponent', () => {
 
     expect(fixture.componentInstance.totalFor('TargetToKnown')).toBe(0);
     expect(fixture.componentInstance.totalFor('KnownToTarget')).toBe(1);
+  });
+
+  it('names the primary language\'s due cards while another language is open', async () => {
+    TestBed.inject(AuthService).settings.set({
+      courses: [
+        { languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 },
+        { languageCode: 'en', knownLanguages: ['uk'], dailyNewLimit: 5 },
+      ],
+      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+    });
+    TestBed.inject(CourseService).select('en');
+    const fixture = TestBed.createComponent(DashboardComponent);
+    fixture.detectChanges();
+    // This tab's counts (the interceptor adds its header in the app), and the primary's.
+    http.expectOne((r) => r.url === '/api/study/counts' && !r.headers.has('X-Learning-Language'))
+      .flush([{ exercise: 'TargetToKnown', due: 1, new: 0, reviewedToday: 0 }]);
+    http.expectOne((r) => r.url === '/api/study/counts' && r.headers.get('X-Learning-Language') === 'da')
+      .flush([
+        { exercise: 'TargetToKnown', due: 7, new: 2, reviewedToday: 0 },
+        { exercise: 'KnownToTarget', due: 5, new: 0, reviewedToday: 0 },
+      ]);
+    http.expectOne('/api/tags').flush([]);
+    http.expectOne('/api/languages').flush([{ code: 'da', name: 'Danish' }, { code: 'en', name: 'English' }]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+
+    expect(text).toContain('Learn English');
+    expect(text).toContain('12 Danish cards due');
+    expect(text).toContain('Study Danish');
   });
 });

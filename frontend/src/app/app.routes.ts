@@ -1,5 +1,11 @@
+import { Component } from '@angular/core';
 import { Routes } from '@angular/router';
 import { authGuard } from './core/auth.guard';
+import { courseFromUrlGuard } from './core/course.interceptor';
+
+/** An empty page, passed through for a moment when switching courses (CourseService.switchTo). */
+@Component({ template: '' })
+class SwitchingComponent {}
 
 export const routes: Routes = [
   {
@@ -13,7 +19,10 @@ export const routes: Routes = [
   {
     path: '',
     canActivate: [authGuard],
+    // ?lang=xx switches the course before a page loads (course.interceptor.ts).
+    canActivateChild: [courseFromUrlGuard],
     children: [
+      { path: 'switching', component: SwitchingComponent },
       {
         // Home: the mode selector (Translate or Learn).
         path: '',

@@ -13,7 +13,8 @@ of words/phrases in a **learning language**, optionally auto-filled by an **AI l
 and study them in both directions via SRS. The application database is the single source of truth;
 Anki is only an import/export format.
 
-The app is **generic**: the learning language and the user's known languages are per-user settings.
+The app is **generic**: a user learns one or more languages (courses), each with its own known
+languages.
 
 ### 1.1 Goals (v1)
 
@@ -24,7 +25,7 @@ The app is **generic**: the learning language and the user's known languages are
 4. **Import** an existing AnkiDroid `.apkg` export — words, tags, **study progress and review history**.
 5. **Study** via SRS in two directions (target→known, known→target), AnkiDroid-style confidence
    grading, with the ability to **correct the word** when the answer is shown.
-6. Per-user **settings**: learning language, known languages, daily limits.
+6. Per-user **settings**: one or more learning languages, each with its known languages and daily limit.
 7. **Responsive UI** — the primary study device is a phone browser; every screen (especially the
    review flow) must be fully usable on a small screen.
 
@@ -80,29 +81,46 @@ wants translations available in both. Previously used AnkiDroid; has ~945 words 
 
 ### 3.2 Settings
 
-- **FR-S1** A user sets a single **learning language** (BCP-47 code, e.g. `da`).
-- **FR-S2** A user sets an ordered list of **known languages** (e.g. `["en","uk"]`). The first is
-  the **primary** known language (used as the default prompt side for `KnownToTarget` and the
-  default target for AI translation).
-- **FR-S3** A user sets a **daily new-word limit** for study (default 20; 0 = unlimited).
+- **FR-S1** A user learns one or more **learning languages** (BCP-47 codes, e.g. `da`, `en`), one
+  **course** each (design record `decisions/multi-language.md`, ADR-0018). The courses are ordered;
+  the first is the **primary** course. Each course has its own dictionary and study; a session never
+  mixes languages. The client names a request's course in the **`X-Learning-Language`** header.
+  - A request without the header works in the primary course. API-token clients rely on this.
+  - An unknown code is a 400 with ProblemDetails `type` `unknown-course`; a course is never
+    created implicitly.
+  - Operations on one existing word (get, edit, delete, grade, reset, Study again, improve) use
+    the word's own course, whatever the header says.
+- **FR-S2** Each course has an ordered list of **known languages** (e.g. Danish: `["en","uk"]`,
+  English: `["uk"]`), never containing its learning language. The first is the course's main
+  known language: the default prompt side for `KnownToTarget` and the default target for AI
+  translation.
+- **FR-S3** Each course has a **daily new-word limit** (default 20 for the first course, 5 for one
+  added later; 0 = unlimited), counted per course and exercise.
 - **FR-S4** Settings are created with sensible defaults on registration and are editable any time.
 - **FR-S5** Language lists come from a fixed built-in catalog of BCP-47 codes + display names.
 - **FR-S6** Removing a known language **keeps** its stored translations in the DB (hidden in the
   UI); re-adding the language makes them visible again. No destructive side effects from settings.
-- **FR-S7** Changing the learning language does **not** delete anything: words are stamped with
-  their language (§4.1), and the dictionary/study views show only words matching the **current**
-  learning language. Switching back restores the previous dictionary.
+- **FR-S7** Removing a course does **not** delete anything. Words are stamped with their language
+  (§4.1), and every view shows only the request's course. A removed course's words are hidden: lists
+  skip them and operations on one of them answer 404. Adding the course again brings them back.
+  The last course can't be removed.
 - **FR-S8** **Scheduling settings** (§5): **desired retention** (70–97%, default 90%: the target
   chance of remembering a card when it comes due) and optional **FSRS weights** (21 numbers fitted to
   the user's own history, e.g. by Anki's optimizer; empty = defaults; validated against FSRS bounds).
   Saving a different retention, weight set or maximum interval sets up again every card not yet
   studied under FSRS (§5.4).
+- **FR-S9** **Primary goal:** the primary course comes first on the home page. It is the default
+  for a device that never picked a course. While a secondary course is open, the study dashboard
+  says how many primary cards are due, with a button to study them. This is a hint, never a block.
+- **FR-S10** **Tags** stay per user, shared by every course. The tag list and its counts show the
+  request's course: its tags, plus tags on no word yet. Renaming or deleting a tag affects every
+  course (`TagDto.TotalCount` says how many words that touches).
 
 ### 3.3 Dictionary management
 
 - **FR-D1** List words with **pagination**, **text search** (matches target term and any
   translation), and **tag filter** (AND/OR across selected tags — v1: OR is sufficient).
-  The list is implicitly scoped to the user **and** their current learning language (FR-S7);
+  The list is implicitly scoped to the user **and** the request's course (FR-S1);
   default sort: newest first, then by id (imported words share one creation time, and paging
   must be stable). A **Needs improving** filter (`incomplete=true`, combinable with the others)
   keeps the words with no transcription, no example, or a current known language without a
@@ -151,14 +169,20 @@ The add-word form is always usable manually; AI lookup pre-fills it.
   translation(s), transcription, etc.
 - **FR-W2** Clicking **"Look up"** calls the AI provider with the target term and the user's known
   languages, returning a structured result:
-  - `term` — the **citation form**. For a language with a particle table (FR-W7; Danish today)
-    nouns carry their indefinite article and verbs the infinitive marker ("en aftale", "et minde",
-    "at spise"), which duplicate matching then ignores; every other language keeps the plain lemma
-    (base/dictionary form). Translate (§3.8) uses the same rule, so both ways of adding a word agree,
+  - `term` — the **citation form**. For a language with a particle table (FR-W7), duplicate
+    matching ignores the particle. Translate (§3.8) uses the same rule, so both ways of adding a
+    word agree.
+    - **Danish:** nouns carry their indefinite article and verbs the infinitive marker
+      ("en aftale", "et minde", "at spise").
+    - **English:** every verb carries "to" and nouns stay bare ("to record", "record"), so a
+      noun and a verb are separate cards.
+    - **Every other language:** the plain lemma (base/dictionary form).
   - `transcription` — IPA for the target word itself (for a particle language: without the article
-    or infinitive marker),
+    or infinitive marker). English IPA is British (RP), and the speaker button prefers an en-GB
+    voice to match,
   - `partOfSpeech`,
   - `gender` — article for nouns (target-language specific, e.g. `en`/`et` for Danish) or empty;
+    always empty for a language without grammatical gender (English, Finnish, Turkish, …);
     still filled although the term carries the article,
   - `meanings` — per known language, an ordered list of short meanings,
   - `example` — one natural example sentence in the **target** language,
@@ -290,8 +314,8 @@ The add-word form is always usable manually; AI lookup pre-fills it.
   in-session repeats (Again, a new card's learning step) are scheduled within the next
   **20 minutes**, they are served early so a session can be finished (Anki-style). Study counts
   include such cards.
-- **FR-R10** Study queries are scoped to the current learning language (FR-S7); the direction
-  labels in the UI use the user's actual language names (e.g. "Danish → English/Ukrainian").
+- **FR-R10** Study queries are scoped to the request's course (FR-S1); the direction labels in
+  the UI use the course's actual language names (e.g. "Danish → English/Ukrainian").
 - **FR-R11** **Review log:** every grade press (in-session repeats included), every Relearn and
   every Reset (FR-D8) appends one row per direction to `ReviewLog`, in the same transaction as the
   state change: kind, grade, time, the card's previous review time, interval / ease / due and FSRS
@@ -469,16 +493,26 @@ FK (directly or transitively) and are filtered by it. Timestamps in UTC.
 
 **User** — ASP.NET Core Identity user (`Id` GUID, `Email`, `PasswordHash`, …).
 
-**UserSettings** (1:1 with User)
+**UserSettings** (1:1 with User): the scheduler settings, the same for every course.
 | field | type | notes |
 |---|---|---|
 | UserId | GUID PK/FK | |
-| LearningLanguage | text | BCP-47, e.g. `da` |
-| KnownLanguages | text[] (or JSON) | ordered; first = primary |
-| DailyNewLimit | int | default 20; 0 = unlimited |
 | MaxIntervalDays | int | SRS interval ceiling; default 36500 |
 | DesiredRetention | double | FSRS target recall, 0.70–0.97; default 0.90 |
 | FsrsWeights | double[]? | 21 FSRS weights; null = defaults |
+| CreatedAt / UpdatedAt | timestamptz | |
+
+The old columns `LearningLanguage`, `KnownLanguages` and `DailyNewLimit` stay for one release as
+unread shadow properties with database defaults, so a rollback to the previous image finds them.
+
+**Course** (owned by User; one per learning language, FR-S1)
+| field | type | notes |
+|---|---|---|
+| UserId | GUID PK/FK | |
+| LanguageCode | text PK | the learning language; never changed |
+| KnownLanguages | text[] | ordered; first = the course's main known language |
+| DailyNewLimit | int | default 20 (first course) / 5 (added later); 0 = unlimited |
+| Position | int | order; the lowest is the primary course |
 | CreatedAt / UpdatedAt | timestamptz | |
 
 **Word** (owned by User)
@@ -570,9 +604,9 @@ FK (directly or transitively) and are filtered by it. Timestamps in UTC.
 
 - `KnownLanguages` may be a `text[]` (Npgsql supports it) or a small child table; `text[]` is
   simplest and is fine for v1.
-- `Word.LanguageCode` makes switching the learning language non-destructive: all dictionary and
-  study queries filter `(UserId, LanguageCode = settings.LearningLanguage)`. Index on
-  `(UserId, LanguageCode)`.
+- `Word.LanguageCode` ties a word to its course: all dictionary and study queries filter
+  `(UserId, LanguageCode = course.LanguageCode)`, and removing a course only hides its words.
+  Index on `(UserId, LanguageCode)`.
 - Multiple meanings are stored as formatted HTML inside `WordTranslation.Text` (round-trips with
   Anki and matches the POC). A normalized "meanings" child table is a possible future refinement.
 - SRS exercise enum is open for the future game exercises without schema change.
@@ -712,9 +746,10 @@ Auth via `Authorization: Bearer <jwt>` except register/login/refresh. All list e
 
 **Settings**
 - `GET /api/settings`
-- `PUT /api/settings` `{ learningLanguage, knownLanguages[], dailyNewLimit, maxIntervalDays?, desiredRetention?, fsrsWeights? }` — omitted = unchanged; `fsrsWeights: []` = back to the defaults
-  (`maxIntervalDays` is optional; omitting it leaves the stored value unchanged)
+- `PUT /api/settings` `{ maxIntervalDays?, desiredRetention?, fsrsWeights? }` — omitted = unchanged; `fsrsWeights: []` = back to the defaults. `GET` also returns `courses` (primary first) and, for one release, the primary course's `learningLanguage`/`knownLanguages`/`dailyNewLimit`
+- `GET /api/courses` · `POST /api/courses` `{ languageCode, knownLanguages[], dailyNewLimit? }` · `PUT /api/courses/{code}` `{ knownLanguages[], dailyNewLimit? }` · `PUT /api/courses/order` `{ languageCodes[] }` · `DELETE /api/courses/{code}` — each answers with the whole list (FR-S1)
 - `GET /api/languages` → catalog `[{ code, name }]`
+- Every endpoint below works in the course named by the `X-Learning-Language` header, or the primary course without it (FR-S1)
 
 **Words**
 - `GET    /api/words?search=&tag=&incomplete=&page=&pageSize=` → paged words; `incomplete=true` = needs improving (FR-D1)
@@ -775,12 +810,17 @@ All endpoints validate input and return RFC-7807 problem responses on error.
   - `/` — home, a neutral **mode selector**: two large cards, each one link (stacked on phones,
     side by side from 600 px). **Translate** (→ `/translate`) names the user's languages and
     shows "AI is not configured on this server" when lookup is unavailable (still a link).
-    **Learn** (→ `/study`) shows the study backlog: due and new summed over both directions
-    without a tag filter ("12 due · 5 new"), or "Nothing due right now" when both are 0 (also
-    the case for an empty dictionary, and while "Again" cards are minutes away). A visually
-    hidden `<h1>` ("Choose a mode") names the page for screen readers.
-  - `/study` — study dashboard: per-direction due/new/reviewed-today counts, tag filter, start
-    buttons.
+    **Learn** (→ `/study?lang=xx`) shows the study backlog: due and new summed over the
+    exercises without a tag filter ("12 due · 5 new"), or "Nothing due right now" when both are 0
+    (also the case for an empty dictionary, and while "Again" cards are minutes away). With
+    several courses there is one Learn card per course ("Learn Danish", "Learn English"), primary
+    first, never summed across languages. A visually hidden `<h1>` ("Choose a mode") names the
+    page for screen readers.
+  - `?lang=xx` on any signed-in page switches the tab to that course before the page loads, then
+    drops the parameter (FR-S1).
+  - `/study` — study dashboard for the tab's course: per-direction due/new/reviewed-today counts,
+    tag filter, start buttons. In a secondary course, one line names the primary's due cards with
+    a button to study them (FR-S9).
   - `/study/:exercise` — review flow (prompt → reveal → grade), inline "correct" editor and an
     **Improve** button (FR-R5), keyboard shortcuts, speaker button (FR-D10).
   - `/translate` — Translate mode (§3.8): a phone-friendly input (Enter or the keyboard's Go
@@ -813,10 +853,14 @@ All endpoints validate input and return RFC-7807 problem responses on error.
   - `/import` — upload `.apkg`, preview, confirm (with or without the review history), or
     **History only** for words already imported (FR-I9). Reached from the Dictionary page
     ("Import from Anki", next to "Add word"), not the toolbar.
-  - `/settings` — learning language, known languages, daily limit, maximum interval, desired
-    retention and FSRS weights (FR-S8; the FSRS fields are sent only when changed).
-- **Toolbar:** the brand (→ `/`), then **Translate**, **Learn** (`/study`), **Dictionary**,
-  **Settings** and **Sign out**. The current section gets a tinted pill and `aria-current="page"`;
+  - `/settings` — **Languages you learn**: one form per course (known languages, new words per
+    day; move up to make it the main one, stop learning), and **Learn another language**. Then
+    the scheduler settings for every language: maximum interval, desired retention and FSRS
+    weights (FR-S8; the FSRS fields are sent only when changed).
+- **Toolbar:** the brand (→ `/`), then, with two or more courses, the **language switcher** (the
+  tab's course code, e.g. "DA"; its menu lists the courses and reloads the current page in the one
+  picked; each device remembers its last course), then **Translate**, **Learn** (`/study`),
+  **Dictionary**, **Settings** and **Sign out**. The current section gets a tinted pill and `aria-current="page"`;
   Learn stays active during a review (`/study/:exercise`) and nothing is active on `/`. Up to
   700 px the links are icon-only (each keeps an `aria-label`), 44 px wide with a 48 px tall
   touch target and a 4 px gap. Below 360 px the brand shrinks to a home icon, so the bar fits
