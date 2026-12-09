@@ -68,7 +68,7 @@ describe('SettingsComponent — languages', () => {
     });
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
-      courses: [danish], maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      courses: [danish], maxIntervalDays: 36500, desiredRetention: 0.9,
     });
   });
 

@@ -14,6 +14,9 @@
 - [x] Phase 5 — Anki history import (revlog parser hardened for untrusted input; "history only" mode)
 - [x] Phase 6 — Frontend (settings: retention + weights, sent only when changed; import: history option + History only)
 - [x] Phase 7 — Docs (spec §5 rewritten, FR-S8, FR-I9, ADR-0013), full suites, end-to-end check
+- **2026-12-09, ADR-0019:** the fitted weights gave a second correct review about two months out.
+  The per-user weights were removed, everyone uses py-fsrs's defaults, and every card is
+  recalculated once from its history with them (`FsrsInitializer.RecalculateAllAsync`, spec §5.4).
 
 ## Deviations from the plan (recorded while building)
 
@@ -169,7 +172,8 @@ One branch `feature/fsrs`, squash-merged as **one commit** at the end (one push,
 | 7 | **Docs + verify**: spec §5 rewritten for FSRS, FR updates, ADR-0013 (FSRS; supersedes the SM-2 parts of ADR-0001 #8 and ADR-0004), CLAUDE.md, README; full suites; end-to-end locally with a real `.apkg` in a test account (history-only import, pasted weights, counts, hints, backlog shrink). | — |
 
 ## After deploy — the user's steps, before studying
-1. Settings → paste the fitted weights and set the desired retention.
+1. Settings → paste the fitted weights and set the desired retention. *(Superseded 2026-12-09 by
+   ADR-0019: everyone uses the default weights, and every card was recalculated with them.)*
 2. Import → upload the Anki `.apkg` with **History only**.
 3. Study; check the hints look sane.
 

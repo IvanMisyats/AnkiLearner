@@ -18,7 +18,7 @@ describe('DashboardComponent', () => {
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
   });
 
@@ -107,7 +107,7 @@ describe('DashboardComponent', () => {
         { languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 },
         { languageCode: 'en', knownLanguages: ['uk'], dailyNewLimit: 5 },
       ],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
     TestBed.inject(CourseService).select('en');
     const fixture = TestBed.createComponent(DashboardComponent);

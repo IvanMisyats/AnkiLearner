@@ -301,6 +301,9 @@ namespace AnkiLearner.Infrastructure.Data.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("WeightsVersion")
+                        .HasColumnType("integer");
+
                     b.HasKey("UserId");
 
                     b.ToTable("UserSettings");

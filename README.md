@@ -25,7 +25,7 @@ This repo is the production rewrite of an earlier proof-of-concept
 
 Multi-user accounts · personal dictionary (CRUD, tags, search) · add words manually or via AI
 lookup (meanings, IPA, part of speech, gender, example) · AnkiDroid `.apkg` import including
-study progress and review history · FSRS-6 spaced repetition (per-user retention and fitted weights) in both directions with inline correction · responsive
+study progress and review history · FSRS-6 spaced repetition (per-user retention, default weights) in both directions with inline correction · responsive
 UI (study from a phone browser) · Translate mode: translate a word, phrase or sentence and add
 the AI-picked words to your dictionary in one tap · Improve with AI: rewrite an existing word
 (article, all main meanings, IPA, example, split mixed-up words), with a "needs improving" queue ·

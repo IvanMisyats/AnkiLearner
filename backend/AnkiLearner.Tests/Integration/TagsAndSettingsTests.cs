@@ -115,42 +115,35 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
     }
 
     [Fact]
-    public async Task Settings_FsrsRetentionAndWeights_DefaultSetAndReset()
+    public async Task Settings_Retention_DefaultsSetsAndSurvivesAnUpdateThatOmitsIt()
     {
         var client = await factory.CreateAuthenticatedClientAsync();
 
         var initial = await (await client.GetAsync("/api/settings")).ReadAsAsync<SettingsDto>();
         Assert.Equal(Fsrs.DefaultDesiredRetention, initial.DesiredRetention);
-        Assert.Null(initial.FsrsWeights); // null = the defaults
 
-        var weights = Fsrs.DefaultWeights.Select(w => Math.Round(w * 1.05, 4)).ToArray();
-        weights[7] = 0.1; // keep every value inside its bounds
-        var updated = await (await client.PutAsJsonAsync("/api/settings", new
-            {
-                desiredRetention = 0.85, fsrsWeights = weights,
-            }))
+        var updated = await (await client.PutAsJsonAsync("/api/settings", new { desiredRetention = 0.85 }))
             .ReadAsAsync<SettingsDto>();
         Assert.Equal(0.85, updated.DesiredRetention);
-        Assert.Equal(weights, updated.FsrsWeights);
 
-        // Omitted fields stay as they are.
-        var omitted = await (await client.PutAsJsonAsync("/api/settings",
-                new { maxIntervalDays = 400 }))
+        var omitted = await (await client.PutAsJsonAsync("/api/settings", new { maxIntervalDays = 400 }))
             .ReadAsAsync<SettingsDto>();
         Assert.Equal(0.85, omitted.DesiredRetention);
-        Assert.Equal(weights, omitted.FsrsWeights);
-
-        // An empty list goes back to the defaults.
-        var reset = await (await client.PutAsJsonAsync("/api/settings", new
-            {
-                fsrsWeights = Array.Empty<double>(),
-            }))
-            .ReadAsAsync<SettingsDto>();
-        Assert.Null(reset.FsrsWeights);
 
         var fetched = await (await client.GetAsync("/api/auth/me")).ReadAsAsync<MeResponse>();
         Assert.Equal(0.85, fetched.Settings.DesiredRetention);
-        Assert.Null(fetched.Settings.FsrsWeights);
+    }
+
+    [Fact]
+    public async Task Settings_IgnoresWeightsFromOldClients_EveryoneUsesTheDefaults()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var weights = Fsrs.DefaultWeights.Select(w => Math.Round(w * 1.05, 4)).ToArray();
+
+        var response = await client.PutAsJsonAsync("/api/settings", new { fsrsWeights = weights });
+
+        response.EnsureSuccessStatusCode();
+        Assert.DoesNotContain("fsrsWeights", await response.Content.ReadAsStringAsync());
     }
 
     [Theory]
@@ -164,36 +157,6 @@ public class TagsAndSettingsTests(ApiFactory factory) : IClassFixture<ApiFactory
             desiredRetention = retention,
         });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Settings_RejectsInvalidWeights_AndKeepsTheOldOnes()
-    {
-        var client = await factory.CreateAuthenticatedClientAsync();
-        var saved = Fsrs.DefaultWeights.Select(w => Math.Round(w * 1.05, 4)).ToArray();
-        saved[7] = 0.1;
-        (await client.PutAsJsonAsync("/api/settings", new
-        {
-            fsrsWeights = saved,
-        })).EnsureSuccessStatusCode();
-
-        var tooFew = await client.PutAsJsonAsync("/api/settings", new
-        {
-            fsrsWeights = Fsrs.DefaultWeights.Take(19).ToArray(),
-        });
-        Assert.Equal(HttpStatusCode.BadRequest, tooFew.StatusCode);
-        Assert.Contains("Expected 21 FSRS weights, got 19.", await tooFew.Content.ReadAsStringAsync());
-
-        var outOfBounds = Fsrs.DefaultWeights.ToArray();
-        outOfBounds[20] = 5; // decay must be ≤ 0.8
-        var bad = await client.PutAsJsonAsync("/api/settings", new
-        {
-            fsrsWeights = outOfBounds,
-        });
-        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
-
-        var fetched = await (await client.GetAsync("/api/settings")).ReadAsAsync<SettingsDto>();
-        Assert.Equal(saved, fetched.FsrsWeights);
     }
 
     [Fact]

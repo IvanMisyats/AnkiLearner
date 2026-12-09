@@ -48,7 +48,7 @@ describe('StudyComponent', () => {
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
   });
 
@@ -88,7 +88,7 @@ describe('StudyComponent', () => {
   it('orders example translations by the user\'s known languages', async () => {
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['uk', 'en'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
     const fixture = await renderCard();
 

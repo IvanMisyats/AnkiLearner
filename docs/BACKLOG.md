@@ -50,6 +50,20 @@
 - **Fix ideas:** hide the study button unless `GET /api/lookup/status` says available. Carry the list's filters into queue mode (as a `returnUrl`), and keep `queue=incomplete` on the duplicate link.
 
 ## Follow-ups (improvements, not defects)
+- **Drop the old settings columns** once the several-languages (ADR-0018) and default-weights
+  (ADR-0019) releases have run long enough that a rollback to the image before them is no longer
+  realistic.
+  - **Why kept:** `UserSettings.LearningLanguage`, `KnownLanguages` and `DailyNewLimit` moved to
+    `Courses`, and `FsrsWeights` gave way to one hardcoded set. They stay as unread EF shadow
+    properties (the language ones with database defaults), so the previous image still finds
+    them after a rollback. `SettingsDto` also still sends `learningLanguage`, `knownLanguages` and
+    `dailyNewLimit` (the primary course) for old scripts.
+  - **What to do, in one commit:**
+    - Remove the four shadow properties and the `Legacy*` constants from `AppDbContext`.
+    - Add a migration dropping the four columns, and read it before committing.
+    - Remove the three deprecated `SettingsDto` fields and the test that checks them
+      (`Settings_UpdateAndReadBack_WithTheCourses`).
+    - Update spec §4.1 and the design record `docs/decisions/multi-language.md`.
 - **"By ear" skill track (listening):** postponed 2026-12-08 while In context is built (design
   record `docs/decisions/fill-the-gap.md`). A fourth score per word, next to Recognise, Produce and
   In context. The app plays the word, or later a whole sentence, and the user gives the meaning or

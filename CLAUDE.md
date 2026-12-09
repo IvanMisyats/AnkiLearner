@@ -41,7 +41,7 @@ hosted). Reuse the POC's **domain logic and research**, not its delivery mechani
 | 5 | API key | **Server-level key** (operator-provided env/config); AI degrades gracefully if absent |
 | 6 | Text format | **Sanitized HTML** for word/translation content (round-trips with Anki) |
 | 7 | Organization | **Tags + study-all** (flat dictionary, free-form tags, filter studies by tag) |
-| 8 | SRS | **FSRS-6** since 2026-11-24 (ADR-0013; py-fsrs port, per-user retention + weights, max interval). v1 shipped SM-2 |
+| 8 | SRS | **FSRS-6** since 2026-11-24 (ADR-0013; py-fsrs port, per-user retention + max interval; py-fsrs default weights for everyone since ADR-0019). v1 shipped SM-2 |
 | 9 | Backend | **.NET 10 Web API** (controllers), EF Core, layered projects |
 | 10 | Frontend | **Angular** (latest stable, standalone components + signals) + Angular Material. Re-confirmed 2026-07-02 over Blazor — but see the frontend-clarity convention below |
 | 11 | Database | **PostgreSQL** |
@@ -95,7 +95,7 @@ AnkiLearner/                  # repo root
 
 ## Core domain (summary — full schema in the spec)
 
-- **User** (Identity) ── 1:1 ── **UserSettings** (scheduler settings: retention, max interval, FSRS weights).
+- **User** (Identity) ── 1:1 ── **UserSettings** (scheduler settings: retention, max interval; `WeightsVersion`).
 - **User** ── 1:N ── **Course** (`LanguageCode`, `KnownLanguages[]`, `DailyNewLimit`, `Position`; lowest = primary).
   A request names its course in the `X-Learning-Language` header (none = primary); use
   `CourseService.ResolveAsync`, never a learning language from settings.
@@ -182,9 +182,15 @@ config-hash drift check, ADR-0011), so a new model needs no code change. See Ope
 pre-FSRS cards are set up from Anki history / the SM-2 snapshot and rescheduled
 (`FsrsInitializer`, after startup and on import / settings change); `.apkg` import can bring the
 `revlog` ("history only" for an existing dictionary); new words come before a backlog, due cards
-highest-recall first. Settings: desired retention + pasted weights (fit them with Anki's
-optimizer, also headless via the `anki` pip package). Design record: `docs/decisions/fsrs.md`.
-New cards get one 10-minute learning step (ADR-0014).
+highest-recall first. Settings: desired retention and max interval. Design record:
+`docs/decisions/fsrs.md`. New cards get one 10-minute learning step (ADR-0014).
+
+**Default FSRS weights** (2026-12-09, merged; not yet deployed): per-user
+weights removed; everyone schedules with py-fsrs's defaults (`Fsrs.DefaultWeights`, ADR-0019),
+because a set fitted to the owner's Anki history gave months-long intervals after two reviews.
+After deploy, the startup run recalculates every card once from its whole history
+(`FsrsInitializer.RecalculateAllAsync`, keyed by `UserSettings.WeightsVersion`). To change the
+weights later: edit the constant and bump `Fsrs.WeightsVersion`.
 
 **Improve existing words** (2026-11-29, merged; not yet deployed): the edit form's **Improve**
 (`POST /api/lookup/improve`) rewrites a thin or messy word, adding the article, all meanings, IPA

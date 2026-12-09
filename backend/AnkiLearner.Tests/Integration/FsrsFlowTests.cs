@@ -328,6 +328,154 @@ public class FsrsFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
     // --- helpers ---
 
+    // --- recalculation with new weights (ADR-0019) ---
+    // The tests run on the default weights, so a recalculated card must come back exactly as its
+    // grades left it: the replay calls what the grade buttons call.
+
+    [Fact]
+    public async Task Recalculate_ReplaysSiteReviews_LikeTheGradeButtons_AndRunsOnce()
+    {
+        var (client, userId) = await NewUserAsync();
+        var word = await CreateWordAsync(client, "hund", "dog");
+        await GradeAsync(client, word.Id, "Good"); // new: the learning step
+        await GradeAsync(client, word.Id, "Good"); // same day: days
+        var graded = await StateAsync(word.Id);
+        // As other weights would have left it: far too strong, due in two months.
+        await TamperAsync(word.Id, s =>
+        {
+            s.Stability = 56.4; s.Difficulty = 1; s.IntervalDays = 56; s.Due = s.LastReviewed!.Value.AddDays(56);
+        });
+        await SetWeightsVersionAsync(userId, 0);
+
+        var (changed, done) = await RecalculateAsync(userId);
+
+        Assert.True(done);
+        Assert.Equal(1, changed);
+        AssertSameSchedule(graded, await StateAsync(word.Id));
+        Assert.InRange(graded.IntervalDays, 2, 4); // the defaults' second Good, not two months
+        Assert.Contains(await LogAsync(word.Id), r => r.Kind == ReviewKind.Setup && r.StabilityBefore == 56.4);
+        Assert.Equal(Fsrs.WeightsVersion, await WeightsVersionAsync(userId));
+
+        Assert.Equal((0, true), await RecalculateAsync(userId)); // nothing left to change
+    }
+
+    [Fact]
+    public async Task Recalculate_ReplaysStudyAgain_AndKeepsTheRepeatItWaitsFor()
+    {
+        var (client, userId) = await NewUserAsync();
+        var word = await CreateWordAsync(client, "kat", "cat");
+        await GradeAsync(client, word.Id, "Good");
+        await GradeAsync(client, word.Id, "Good");
+        (await client.PostAsync($"/api/words/{word.Id}/relearn", null)).EnsureSuccessStatusCode();
+        var waiting = await StateAsync(word.Id);
+        await TamperAsync(word.Id, s => s.Stability = 99);
+
+        await RecalculateAsync(userId);
+
+        var state = await StateAsync(word.Id);
+        AssertSameSchedule(waiting, state);
+        Assert.Equal(0, state.IntervalDays); // still a repeat within the session
+    }
+
+    [Fact]
+    public async Task Recalculate_AnImportedCardWithHistory_SetUpThenStudied_StartsFromItsSetup()
+    {
+        var (client, userId) = await NewUserAsync();
+        var word = await CreateWordAsync(client, "fugl", "bird");
+        var now = DateTime.UtcNow;
+        await SeedAnkiHistoryAsync(word.Id,
+            [(now.AddDays(-300), ReviewGrade.Good), (now.AddDays(-290), ReviewGrade.Good), (now.AddDays(-260), ReviewGrade.Again)]);
+        await SeedLegacyStateAsync(word.Id, intervalDays: 10, lapses: 1, repetitions: 3,
+            lastReviewed: now.AddDays(-20), due: now.AddDays(-10), createdAt: now.AddDays(-400));
+        await SetUpAsync(userId, onlyUnset: false); // the FSRS deploy's setup
+        await GradeAsync(client, word.Id, "Good");  // then studied on the site
+        await GradeAsync(client, word.Id, "Again");
+        var graded = await StateAsync(word.Id);
+
+        // Already on these weights: nothing changes, and the version is set.
+        Assert.Equal((0, true), await RecalculateAsync(userId));
+
+        await SetWeightsVersionAsync(userId, 0);
+        await TamperAsync(word.Id, s => { s.Stability = 300; s.Difficulty = 1; });
+        await RecalculateAsync(userId);
+
+        AssertSameSchedule(graded, await StateAsync(word.Id));
+    }
+
+    [Theory]
+    [InlineData(-25)] // the Anki history is newer than the SM-2 snapshot: it is the start
+    [InlineData(-5)]  // the snapshot is newer: it is the start
+    public async Task Recalculate_ACardGradedBeforeAnySetup_StartsFromTheMemoryItsGradeUsed(int lastReviewedDaysAgo)
+    {
+        var (client, userId) = await NewUserAsync();
+        var word = await CreateWordAsync(client, "mus", "mouse");
+        var now = DateTime.UtcNow;
+        await SeedAnkiHistoryAsync(word.Id, [(now.AddDays(-40), ReviewGrade.Good), (now.AddDays(-15), ReviewGrade.Good)]);
+        await SeedLegacyStateAsync(word.Id, intervalDays: 12, lapses: 0, repetitions: 2,
+            lastReviewed: now.AddDays(lastReviewedDaysAgo), due: now.AddDays(-1), createdAt: now.AddDays(-400));
+        await GradeAsync(client, word.Id, "Good"); // no setup ran: memory worked out on the spot
+        var graded = await StateAsync(word.Id);
+
+        Assert.Equal((0, true), await RecalculateAsync(userId));
+        AssertSameSchedule(graded, await StateAsync(word.Id));
+    }
+
+    [Fact]
+    public async Task Recalculate_SetsUpACardNotStudiedOnTheSite()
+    {
+        var (client, userId) = await NewUserAsync();
+        var word = await CreateWordAsync(client, "ugle", "owl");
+        var now = DateTime.UtcNow;
+        await SeedLegacyStateAsync(word.Id, intervalDays: 10, lapses: 0, repetitions: 3,
+            lastReviewed: now.AddDays(-5), due: now.AddDays(5));
+
+        await RecalculateAsync(userId);
+
+        var state = await StateAsync(word.Id);
+        Assert.NotNull(state.Stability);
+        Assert.Contains(await LogAsync(word.Id), r => r.Kind == ReviewKind.Setup);
+    }
+
+    private static void AssertSameSchedule(SrsState expected, SrsState actual)
+    {
+        Assert.Equal(expected.Stability!.Value, actual.Stability!.Value, 9);
+        Assert.Equal(expected.Difficulty!.Value, actual.Difficulty!.Value, 9);
+        Assert.Equal(expected.LastReviewed, actual.LastReviewed);
+        Assert.Equal(expected.IntervalDays, actual.IntervalDays);
+        Assert.Equal(expected.Due, actual.Due);
+    }
+
+    private async Task<(int Changed, bool Done)> RecalculateAsync(Guid userId)
+    {
+        using var scope = factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<FsrsInitializer>()
+            .RecalculateAllAsync(userId, CancellationToken.None);
+    }
+
+    private async Task TamperAsync(Guid wordId, Action<SrsState> change)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var state = await db.SrsStates.SingleAsync(s => s.WordId == wordId && s.Exercise == ExerciseType.TargetToKnown);
+        change(state);
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SetWeightsVersionAsync(Guid userId, int version)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.UserSettings.Where(s => s.UserId == userId)
+            .ExecuteUpdateAsync(u => u.SetProperty(s => s.WeightsVersion, version));
+    }
+
+    private async Task<int> WeightsVersionAsync(Guid userId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        return await db.UserSettings.Where(s => s.UserId == userId).Select(s => s.WeightsVersion).SingleAsync();
+    }
+
     private async Task<(HttpClient Client, Guid UserId)> NewUserAsync()
     {
         var client = await factory.CreateAuthenticatedClientAsync();

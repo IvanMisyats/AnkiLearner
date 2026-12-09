@@ -108,7 +108,7 @@ describe('TranslateComponent', () => {
     TestBed.inject(AuthService).user.set({ id: 'u1', email: 'a@example.test' });
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
     harness = await RouterTestingHarness.create();
   });
@@ -530,7 +530,7 @@ describe('TranslateComponent', () => {
     await harness.navigateByUrl('/other');
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'de', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
     await render('/translate');
 

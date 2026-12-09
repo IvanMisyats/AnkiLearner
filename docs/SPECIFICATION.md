@@ -105,10 +105,9 @@ wants translations available in both. Previously used AnkiDroid; has ~945 words 
   skip them and operations on one of them answer 404. Adding the course again brings them back.
   The last course can't be removed.
 - **FR-S8** **Scheduling settings** (§5): **desired retention** (70–97%, default 90%: the target
-  chance of remembering a card when it comes due) and optional **FSRS weights** (21 numbers fitted to
-  the user's own history, e.g. by Anki's optimizer; empty = defaults; validated against FSRS bounds).
-  Saving a different retention, weight set or maximum interval sets up again every card not yet
-  studied under FSRS (§5.4).
+  chance of remembering a card when it comes due) and the maximum interval, per user. The FSRS
+  weights are the same for everyone, py-fsrs's defaults (ADR-0019). Saving a different retention or
+  maximum interval sets up again every card not yet studied under FSRS (§5.4).
 - **FR-S9** **Primary goal:** the primary course comes first on the home page. It is the default
   for a device that never picked a course. While a secondary course is open, the study dashboard
   says how many primary cards are due, with a button to study them. This is a hint, never a block.
@@ -499,11 +498,12 @@ FK (directly or transitively) and are filtered by it. Timestamps in UTC.
 | UserId | GUID PK/FK | |
 | MaxIntervalDays | int | SRS interval ceiling; default 36500 |
 | DesiredRetention | double | FSRS target recall, 0.70–0.97; default 0.90 |
-| FsrsWeights | double[]? | 21 FSRS weights; null = defaults |
+| WeightsVersion | int | the hardcoded weights this user's cards were last recalculated with (§5.4) |
 | CreatedAt / UpdatedAt | timestamptz | |
 
 The old columns `LearningLanguage`, `KnownLanguages` and `DailyNewLimit` stay for one release as
 unread shadow properties with database defaults, so a rollback to the previous image finds them.
+So does `FsrsWeights` (nullable), the per-user weights before ADR-0019.
 
 **Course** (owned by User; one per learning language, FR-S1)
 | field | type | notes |
@@ -631,9 +631,9 @@ ranges. Code: `Core/Srs/Fsrs.cs` (pure engine), `Core/Srs/FsrsSetup.cs` and
   (Hard / Good / Easy, with hard penalty w15 and easy bonus w16) or the forget formula (Again, capped
   by the short-term one), using R at review time. D moves by linear damping and mean reversion
   (w6, w7). Exact formulas: py-fsrs, mirrored in `Fsrs.cs`.
-- **Weights**: 21 per user (FR-S8), py-fsrs's defaults when unset, validated against py-fsrs's
-  bounds. Fitting them to one's own history (e.g. Anki: Deck options → FSRS → Optimize) happens
-  outside the app.
+- **Weights**: py-fsrs's 21 defaults for every user, hardcoded as `Fsrs.DefaultWeights`
+  (ADR-0019). A set fitted to one user's Anki history gave months-long intervals after two
+  reviews. Changing the set means changing the constant and bumping `Fsrs.WeightsVersion` (§5.4).
 
 ### 5.2 Scheduling a grade
 
@@ -691,9 +691,31 @@ due now).
   so a later setup starts from the same point. A setup with an unchanged result writes nothing.
 - **Triggers**: (1) after startup, in the background, for every user — failures are logged and
   never stop the API; (2) after an Anki import with progress or history; (3) after saving a
-  different retention, weight set or maximum interval (FR-S8). A card graded, previewed or
-  relearned before a setup reached it is set up on the spot with the same rule.
+  different retention or maximum interval (FR-S8). A card graded, previewed or relearned before a
+  setup reached it is set up on the spot with the same rule.
 - A setup run skips a card that changed while it ran (`SrsState` row version).
+- **Recalculation with new weights** (ADR-0019): while a user's `WeightsVersion` is behind
+  `Fsrs.WeightsVersion`, the after-startup run recalculates **every** card of theirs instead,
+  studied ones included, and then sets the version. That happens once per weights change.
+  - **A card not studied under FSRS** is set up again (above).
+  - **A studied card** starts from the memory setup would give it before its first site review:
+    the first `Setup` row's snapshot plus the Anki history before it, or the snapshot that review
+    saw (a card graded before any setup reached it). Lapses counted on the site since are not
+    added to the starting D.
+  - **Then every later event is replayed in time order:** each review, on the site or in Anki (a
+    "history only" import), goes through `Fsrs.Review` exactly as the grade button calls it,
+    fuzz seed included, with today's retention and interval cap. Each Study again goes through
+    `Forget` and is due at once, unless it was already due earlier, as its button does.
+  - **The result:** the last event's interval and due date. A card graded under the same weights,
+    retention and cap comes out exactly as it was.
+  - Each changed card gets a `Setup` log row; an unchanged one gets nothing. The row comes after
+    the card's site reviews, so it is never a starting point. Only a `Setup` row before them is
+    read, and cards never studied are the only ones `Compute` reads. It is not a kind of its own,
+    so an older image can still read the log after a rollback.
+  - Users without cards are marked current at startup, so their first cards are never
+    recalculated.
+  - A card graded meanwhile (row version) is retried in the same run, up to three times; if it
+    still conflicts, the version is not set and the next startup tries again.
 
 ### 5.5 Study again (FR-D8)
 
@@ -746,7 +768,7 @@ Auth via `Authorization: Bearer <jwt>` except register/login/refresh. All list e
 
 **Settings**
 - `GET /api/settings`
-- `PUT /api/settings` `{ maxIntervalDays?, desiredRetention?, fsrsWeights? }` — omitted = unchanged; `fsrsWeights: []` = back to the defaults. `GET` also returns `courses` (primary first) and, for one release, the primary course's `learningLanguage`/`knownLanguages`/`dailyNewLimit`
+- `PUT /api/settings` `{ maxIntervalDays?, desiredRetention? }` — omitted = unchanged; `fsrsWeights` is ignored since ADR-0019. `GET` also returns `courses` (primary first) and, for one release, the primary course's `learningLanguage`/`knownLanguages`/`dailyNewLimit`
 - `GET /api/courses` · `POST /api/courses` `{ languageCode, knownLanguages[], dailyNewLimit? }` · `PUT /api/courses/{code}` `{ knownLanguages[], dailyNewLimit? }` · `PUT /api/courses/order` `{ languageCodes[] }` · `DELETE /api/courses/{code}` — each answers with the whole list (FR-S1)
 - `GET /api/languages` → catalog `[{ code, name }]`
 - Every endpoint below works in the course named by the `X-Learning-Language` header, or the primary course without it (FR-S1)
@@ -855,8 +877,8 @@ All endpoints validate input and return RFC-7807 problem responses on error.
     ("Import from Anki", next to "Add word"), not the toolbar.
   - `/settings` — **Languages you learn**: one form per course (known languages, new words per
     day; move up to make it the main one, stop learning), and **Learn another language**. Then
-    the scheduler settings for every language: maximum interval, desired retention and FSRS
-    weights (FR-S8; the FSRS fields are sent only when changed).
+    the scheduler settings for every language: maximum interval and desired retention (FR-S8;
+    retention is sent only when changed).
 - **Toolbar:** the brand (→ `/`), then, with two or more courses, the **language switcher** (the
   tab's course code, e.g. "DA"; its menu lists the courses and reloads the current page in the one
   picked; each device remembers its last course), then **Translate**, **Learn** (`/study`),

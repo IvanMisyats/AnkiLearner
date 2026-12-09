@@ -15,12 +15,15 @@ public class UserSettings
     /// reviews, more forgetting.</summary>
     public double DesiredRetention { get; set; } = Fsrs.DefaultDesiredRetention;
 
-    /// <summary>The user's own 21 FSRS weights (e.g. fitted by Anki's optimizer); null = defaults.</summary>
-    public double[]? FsrsWeights { get; set; }
+    /// <summary>The <see cref="Fsrs.WeightsVersion"/> this user's cards were last recalculated
+    /// with. Below the current one, the after-startup run recalculates every card from its
+    /// history once (<c>FsrsInitializer.RecalculateAllAsync</c>), then sets it.</summary>
+    public int WeightsVersion { get; set; } = Fsrs.WeightsVersion;
 
-    /// <summary>The scheduler settings these preferences describe.</summary>
+    /// <summary>The scheduler settings these preferences describe. Every user schedules with the
+    /// same weights (ADR-0019); retention and the interval cap are per user.</summary>
     public FsrsParameters SchedulerParameters() =>
-        new(FsrsWeights ?? Fsrs.DefaultWeights, DesiredRetention, MaxIntervalDays);
+        new(Fsrs.DefaultWeights, DesiredRetention, MaxIntervalDays);
 
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

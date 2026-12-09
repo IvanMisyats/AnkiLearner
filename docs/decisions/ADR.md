@@ -27,6 +27,7 @@
 | [0016](#adr-0016--sibling-rule-a-words-directions-dont-share-a-session-day) | 2026-11-29 | Sibling rule: a word's directions don't share a session day | Accepted |
 | [0017](#adr-0017--one-srs-score-per-skill-in-context-fill-the-gap) | 2026-12-08 | One SRS score per skill; In context (fill the gap) | Accepted |
 | [0018](#adr-0018--several-learning-languages-per-account-courses) | 2026-12-09 | Several learning languages per account (courses) | Accepted |
+| [0019](#adr-0019--default-fsrs-weights-for-everyone-every-card-recalculated) | 2026-12-09 | Default FSRS weights for everyone; every card recalculated | Accepted |
 
 ---
 
@@ -229,6 +230,7 @@
 
 ## ADR-0013 — FSRS-6 scheduler
 - **Status:** Accepted (2026-11-24). Supersedes ADR-0004 and the SM-2 part of ADR-0001's decision #8.
+  Its per-user (pasted) weights are superseded by ADR-0019.
 - **Context:**
   - SM-2 as built here penalised ease −0.32 per Again press (in-session repeats included) and only Easy restored it, so struggling cards sank to the 1.3 floor for good ("ease hell").
   - It ignored overdue time and restarted the 1 d / 6 d ladder after any lapse. That is costly for a learner who skips sessions.
@@ -451,3 +453,47 @@
 - **Links:** spec FR-S1–S10, FR-W2, §4.1, §6, §7; design record `multi-language.md`;
   `Api/Services/CourseService.cs`, `Api/Controllers/CoursesController.cs`,
   `frontend/src/app/core/course.service.ts`, `frontend/src/app/core/course.interceptor.ts`.
+
+## ADR-0019 — Default FSRS weights for everyone; every card recalculated
+- **Status:** Accepted (2026-12-09). Supersedes the per-user weights in ADR-0013 and the plan in
+  `docs/decisions/fsrs.md` to paste weights fitted to the user's history.
+- **Context:**
+  - FSRS weights only come from running Anki's optimizer on one person's review history, so no
+    other user would ever paste a set.
+  - A set fitted to one user's Anki history (recognition reviews of mostly known words) gave
+    months-long intervals after a new word's second correct review. The py-fsrs defaults give
+    3 days, 14 days, then 57 days for a word answered Good each time (90% retention).
+  - The site trains harder skills than such a history shows: Produce, In context, new words, and a
+    second language.
+  - Cards already studied under FSRS kept the memory the old weights gave them. The ADR-0013
+    setup only touches cards not studied yet, so changing the weights alone would have left the
+    long intervals in place.
+- **Decision:**
+  - **One hardcoded set:** py-fsrs 6.3.3's defaults (`Fsrs.DefaultWeights`) for every user. The
+    per-user field, its API field and the Settings box are removed. Desired retention and the
+    maximum interval stay per user. The `FsrsWeights` column stays one release as an unread
+    shadow property for a rollback.
+  - **Every card recalculated once, from its whole history:** a `WeightsVersion` per user
+    (`Fsrs.WeightsVersion` = 1).
+    - While a user's version is behind, the after-startup run recalculates all their cards, then
+      sets it.
+    - A card studied on the site starts from the memory setup gives it (SM-2 snapshot + Anki
+      history), then replays every later review and Study again in time order, each as its button
+      computed it, fuzz seed included, with today's retention and interval cap.
+    - So it is scheduled as its last review would have scheduled it with the new weights. A
+      card graded under the same weights, retention and cap comes out exactly as it was.
+    - The owner chose this over keeping the existing schedules, over dropping the Anki history,
+      and over starting every word anew.
+  - **A future change of weights** is the same mechanism: edit the constant and bump the version.
+  - A changed card gets a `Setup` log row, written after its site reviews, so it is never read as
+    a setup starting point. A new kind was avoided so that the previous image can still read the
+    log after a rollback.
+- **Consequences:**
+  - Shorter intervals for the owner, so more reviews a day until the cards earn longer ones again.
+    Desired retention stays the lever for the workload.
+  - The default weights describe an average learner. If the review log later shows recall clearly
+    away from the target, re-fitting on the site's own log and bumping the version is the way back.
+  - The fitted weights are no longer used anywhere. The note keeping them out of the repo becomes
+    moot.
+- **Links:** spec FR-S8, §5.1, §5.4; `Core/Srs/Fsrs.cs` (`DefaultWeights`, `WeightsVersion`),
+  `Api/Services/FsrsInitializer.cs` (`RecalculateAllAsync`), `Api/Services/FsrsSetupOnStartup.cs`.

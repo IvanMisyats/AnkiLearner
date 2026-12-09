@@ -22,7 +22,6 @@ public record UserDto(Guid Id, string Email);
 public record SettingsDto(
     string LearningLanguage, List<string> KnownLanguages, int DailyNewLimit, int MaxIntervalDays,
     double DesiredRetention,
-    double[]? FsrsWeights, // null = the defaults
     List<CourseDto> Courses)
 {
     /// <param name="courses">Ordered, primary first, never empty (<c>CourseService.ListAsync</c>).</param>
@@ -30,7 +29,7 @@ public record SettingsDto(
     {
         var primary = courses[0];
         return new(primary.LanguageCode, primary.KnownLanguages, primary.DailyNewLimit, s.MaxIntervalDays,
-            s.DesiredRetention, s.FsrsWeights, courses.Select(CourseDto.From).ToList());
+            s.DesiredRetention, courses.Select(CourseDto.From).ToList());
     }
 }
 

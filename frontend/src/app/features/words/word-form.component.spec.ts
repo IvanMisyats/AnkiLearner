@@ -60,7 +60,7 @@ describe('WordFormComponent — progress actions and lookup', () => {
     // Read while the form is built, so it must be set before the component is created.
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
   });
 
@@ -211,7 +211,7 @@ describe('WordFormComponent — Improve', () => {
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
   });
 
@@ -392,7 +392,7 @@ describe('WordFormComponent — Improve', () => {
         { languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 },
         { languageCode: 'en', knownLanguages: ['uk'], dailyNewLimit: 5 },
       ],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
     const english = {
       ...sund, term: 'to record', languageCode: 'en',
@@ -469,7 +469,7 @@ describe('WordFormComponent — queue mode and returnUrl', () => {
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['en'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
   });
 

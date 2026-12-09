@@ -17,7 +17,7 @@ const settings: SettingsDto = {
   ],
   maxIntervalDays: 36500,
   desiredRetention: 0.9,
-  fsrsWeights: null,
+  
 };
 
 @Component({ template: 'page' })

@@ -16,7 +16,8 @@ public enum ReviewKind
 
     /// <summary>The card's first FSRS memory was set up from its SM-2 state and Anki history, and
     /// it was rescheduled (spec §5). The first such row keeps the SM-2 values in its "before"
-    /// columns, so the setup can be redone later from the same starting point.</summary>
+    /// columns, so the setup can be redone later from the same starting point. A recalculation
+    /// with new weights (ADR-0019) also writes one.</summary>
     Setup,
 }
 

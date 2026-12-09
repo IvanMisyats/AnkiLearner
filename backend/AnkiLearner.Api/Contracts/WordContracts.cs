@@ -46,13 +46,12 @@ public record TagDto(Guid Id, string Name, int Count, int TotalCount);
 
 public record SaveTagRequest([Required, MaxLength(100)] string Name);
 
-/// <summary>Per-user scheduler settings. The learning and known languages and the new-word limit
-/// are per course now (<see cref="CreateCourseRequest"/>); if sent, they are ignored.</summary>
+/// <summary>Per-user scheduler settings; null = unchanged. The learning and known languages and the
+/// new-word limit are per course (<see cref="CreateCourseRequest"/>), and the FSRS weights are the
+/// same for everyone (ADR-0019); if sent, they are ignored.</summary>
 public record UpdateSettingsRequest(
     [Range(1, 36500)] int? MaxIntervalDays = null,
-    [Range(Fsrs.MinDesiredRetention, Fsrs.MaxDesiredRetention)] double? DesiredRetention = null,
-    // null = unchanged, [] = back to the defaults, otherwise exactly 21 weights.
-    double[]? FsrsWeights = null);
+    [Range(Fsrs.MinDesiredRetention, Fsrs.MaxDesiredRetention)] double? DesiredRetention = null);
 
 /// <summary>Starts learning another language. The limit defaults to the secondary-course one.</summary>
 public record CreateCourseRequest(

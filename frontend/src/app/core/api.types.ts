@@ -47,17 +47,14 @@ export interface SettingsDto {
   maxIntervalDays: number;
   /** FSRS: target chance of remembering a card when it comes due, 0.70–0.97. */
   desiredRetention: number;
-  /** The user's own 21 FSRS weights; null = the defaults. On save, [] also means the defaults. */
-  fsrsWeights: number[] | null;
 }
 
-/** PUT /api/settings: the per-user scheduler settings. The FSRS fields are optional: left out =
- *  unchanged on the server. Languages and limits are per course (CoursesApi). */
+/** PUT /api/settings: the per-user scheduler settings. Retention is optional: left out =
+ *  unchanged on the server. Languages and limits are per course (CoursesApi); the FSRS weights
+ *  are the same for everyone. */
 export interface UpdateSettingsRequest {
   maxIntervalDays: number;
   desiredRetention?: number;
-  /** [] = back to the default weights. */
-  fsrsWeights?: number[];
 }
 
 export interface AuthResponse {

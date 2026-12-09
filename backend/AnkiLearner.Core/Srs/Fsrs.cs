@@ -55,11 +55,19 @@ public static class Fsrs
 
     public const int WeightCount = 21;
 
+    /// <summary>Which weights the app schedules with. Bump it when <see cref="DefaultWeights"/>
+    /// changes: after the next startup every user's cards are recalculated from their history
+    /// once (<c>UserSettings.WeightsVersion</c>). 1 = the py-fsrs defaults, replacing per-user
+    /// weights.</summary>
+    public const int WeightsVersion = 1;
+
     private const double MinStability = 0.001;
     private const double MinDifficulty = 1.0;
     private const double MaxDifficulty = 10.0;
 
-    /// <summary>py-fsrs 6.3.3 <c>DEFAULT_PARAMETERS</c>.</summary>
+    /// <summary>py-fsrs 6.3.3 <c>DEFAULT_PARAMETERS</c>: the weights every user schedules with
+    /// (ADR-0019). They describe an average learner; a set fitted to one person's Anki history gave
+    /// that person months-long intervals after two reviews.</summary>
     public static readonly IReadOnlyList<double> DefaultWeights =
     [
         0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
@@ -87,7 +95,9 @@ public static class Fsrs
         (20.0, double.PositiveInfinity, 0.05),
     ];
 
-    /// <summary>Checks a weight set; returns an error message, or null when it is usable.</summary>
+    /// <summary>Checks a weight set; returns an error message, or null when it is usable. No user
+    /// enters weights any more (ADR-0019): it guards <see cref="DefaultWeights"/>, through a unit
+    /// test, when the constant is edited.</summary>
     public static string? Validate(IReadOnlyList<double> weights)
     {
         if (weights.Count != WeightCount)

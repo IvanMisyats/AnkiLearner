@@ -26,6 +26,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public const string LegacyLearningLanguage = "LearningLanguage";
     public const string LegacyKnownLanguages = "KnownLanguages";
     public const string LegacyDailyNewLimit = "DailyNewLimit";
+    // Per-user FSRS weights, replaced by one hardcoded set (ADR-0019). Nullable: nothing to fill.
+    public const string LegacyFsrsWeights = "FsrsWeights";
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -43,6 +45,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property<string>(LegacyLearningLanguage).HasMaxLength(20).IsRequired().HasDefaultValue("da");
             e.PrimitiveCollection<List<string>>(LegacyKnownLanguages).HasDefaultValueSql("'{en}'");
             e.Property<int>(LegacyDailyNewLimit).HasDefaultValue(20);
+            e.PrimitiveCollection<double[]>(LegacyFsrsWeights);
             e.HasOne<AppUser>().WithOne().HasForeignKey<UserSettings>(s => s.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });

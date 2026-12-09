@@ -17,7 +17,7 @@ describe('HomeComponent', () => {
     http = TestBed.inject(HttpTestingController);
     TestBed.inject(AuthService).settings.set({
       courses: [{ languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 }],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
   });
 
@@ -102,7 +102,7 @@ describe('HomeComponent', () => {
         { languageCode: 'da', knownLanguages: ['en', 'uk'], dailyNewLimit: 20 },
         { languageCode: 'en', knownLanguages: ['uk'], dailyNewLimit: 5 },
       ],
-      maxIntervalDays: 36500, desiredRetention: 0.9, fsrsWeights: null,
+      maxIntervalDays: 36500, desiredRetention: 0.9,
     });
     const fixture = TestBed.createComponent(HomeComponent);
     fixture.detectChanges();
